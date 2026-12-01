@@ -1,0 +1,6 @@
+# Copy this file to signing.properties locally to sign release APKs.
+# Never commit signing.properties or keystore files.
+STOCK_RELEASE_STORE_FILE=path/to/release.keystore
+STOCK_RELEASE_STORE_PASSWORD=change-me
+STOCK_RELEASE_KEY_ALIAS=change-me
+STOCK_RELEASE_KEY_PASSWORD=change-me

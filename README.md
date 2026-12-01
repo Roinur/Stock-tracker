@@ -1,54 +1,69 @@
 # Stock Tracker
 
-A native Android (Jetpack Compose / Material 3) portfolio, fund, cash, and market tracker with local-first storage, interactive charts, continuous automatic backups, home screen widgets, and bilingual Swedish/English support.
+<img src="app/src/main/res/drawable/app_icon.png" width="96" alt="Stock Tracker icon">
 
----
+A native Android (Jetpack Compose / Material 3) portfolio, fund, cash, and market tracker. Your portfolio, transactions, and settings are stored locally; no account is required.
 
 ## Screenshots
 
-| Overview | Holdings | Stock Detail | Activity | Settings |
-| :---: | :---: | :---: | :---: | :---: |
-| ![Overview](docs/screenshots/01-overview.png) | ![Holdings](docs/screenshots/02-holdings.png) | ![Detail](docs/screenshots/03-detail.png) | ![Activity](docs/screenshots/04-activity.png) | ![Settings](docs/screenshots/05-settings.png) |
+Stock Tracker 2.0 on a real device using the built-in synthetic GitHub showcase dataset.
 
----
+<table>
+<tr>
+<th width="20%">Overview</th>
+<th width="20%">Holdings</th>
+<th width="20%">Detail</th>
+<th width="20%">Activity</th>
+<th width="20%">Settings</th>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/01-overview.png" width="180" alt="Portfolio overview with return chart, P/L summary and market indices"></td>
+<td align="center"><img src="docs/screenshots/02-holdings.png" width="180" alt="Holdings list with search, collections, sorting and live prices"></td>
+<td align="center"><img src="docs/screenshots/03-detail.png" width="180" alt="Stock detail screen with interactive chart, buy/sell/dividend/earnings markers and position metrics"></td>
+<td align="center"><img src="docs/screenshots/04-activity.png" width="180" alt="Portfolio activity log with buys, sells, dividends and realized P/L"></td>
+<td align="center"><img src="docs/screenshots/05-settings.png" width="180" alt="Stock Tracker settings categories"></td>
+</tr>
+</table>
 
-## Key Features
+## Features
 
-- **Portfolio, Funds, Watchlist & Cash Accounts**
-  - Track stocks, ISIN funds, watchlists, and interest-bearing cash accounts (monthly/yearly, compound or simple interest).
-  - Organize holdings into customizable collections (`Show All`, `Portfolio`, `Funds`, `Watchlist`, `Cash`, or custom collections).
-  - Multi-currency display and transaction currency with historical FX conversion on each trade date, plus optional original trading currency for share prices.
-- **Interactive High-Resolution Charts**
-  - Return-normalized portfolio charts (`Day`, `Week`, `Month`, `Year`, `All`) with touch-and-drag scrubbing and period stepping.
-  - Overlay benchmarks (e.g. OMXS30, S&P 500, NASDAQ 100, FX rates) directly on the portfolio chart or compare multiple stocks side by side.
-  - Tap-to-inspect event markers for **Buys**, **Sells**, **Dividends**, and **Earnings** (EPS actual vs estimate & surprise %).
-  - Interactive valuation (`Trailing P/E`, `Forward P/E`, `PEG`, `P/S`) and quarterly/annual financial history charts.
-- **Customizable Holdings Layout**
-  - Switch between List and Grid layouts, filter by sector/industry/country, sort by return/value/name/rating, and search live market quotes directly from Holdings.
-  - Long-press **Sort** to drag-and-drop reorder or hide the **Active positions**, **Closed positions**, and **Allocation** sections.
-- **Continuous Automatic Backups & Portability**
-  - Choose a folder once via Android Storage Access Framework (SAF); changes and app exits automatically update a verified lossless archive (`stocktracker_backup.stbackup.zip` with SHA-256 integrity, custom logos, and preferences) plus a Yahoo Finance CSV mirror inside `StockTracker Backup/`.
-  - One-tap restore from automatic backup, manual export/restore, automatic pre-restore recovery snapshot, and Yahoo Finance CSV import/export.
-- **Privacy, Widgets & Local Desktop Bridge**
-  - Home screen widget with live holdings, currency toggle, and configurable filters.
-  - Material You dynamic colors, Light / Dark / Extra Dark (AMOLED) themes, quick accent picker, incognito privacy mode, and PIN / biometric app lock.
-  - Optional read-only local network Desktop Bridge and full English / Swedish (`Svenska`) localization.
-  - Built-in **GitHub showcase mode**: search `github` in **Holdings** to toggle a synthetic in-memory demo portfolio for neutral screenshots (search `github` again to restore your real portfolio; demo data is never saved to disk or backups).
+- **Portfolio, Funds, Watchlist & Cash Accounts**: Track stocks, ISIN funds, watchlists, and interest-bearing cash accounts (monthly/yearly, compound or simple interest) across customizable collections (`Show All`, `Portfolio`, `Funds`, `Watchlist`, `Cash`, or custom collections).
+- **Multi-Currency & Historical FX**: Display portfolio values in your preferred currency while calculating cost basis and P/L using historical FX rates on each trade date, with an option to show share prices in each stock's original trading currency.
+- **Interactive Charts & Benchmarks**: High-resolution return-normalized charts (`Day`, `Week`, `Month`, `Year`, `All`) with touch-and-drag scrubbing, period stepping, benchmark overlays (OMXS30, S&P 500, NASDAQ 100, FX rates), and side-by-side stock comparison.
+- **Event Markers & Fundamentals**: Tap-to-inspect markers for **Buys**, **Sells**, **Dividends**, and **Earnings** (EPS actual vs estimate & surprise %), plus valuation (`Trailing P/E`, `Forward P/E`, `PEG`, `P/S`) and financial history charts.
+- **Customizable Holdings**: Switch between List and Grid layouts, filter by sector/industry/country, search live market quotes, and long-press **Sort** to drag-and-drop reorder or hide the **Active positions**, **Closed positions**, and **Allocation** sections.
+- **Continuous Automatic Backups**: Pick a folder once via Android Storage Access Framework (SAF); changes and app exits automatically update a verified lossless portfolio archive (`stocktracker_backup.stbackup.zip` with SHA-256 integrity, custom logos, and preferences) plus a Yahoo Finance CSV mirror inside `StockTracker Backup/`. Includes one-tap restore, manual export/restore, automatic pre-restore recovery snapshot, and Yahoo CSV import/export.
+- **Home Screen Widget, Privacy & Localization**: Live home screen widget, Material You dynamic colors, Light / Dark / Extra Dark (AMOLED) themes, quick accent picker, incognito privacy mode, PIN / biometric app lock, read-only local network Desktop Bridge, and full English / Swedish (`Svenska`) support.
 
----
+## Install
 
-## Building from Source
+Android 8.0 (API 26) or newer on `arm64-v8a` is required.
 
-### Requirements
-- JDK 21 (or JDK 17+)
-- Android SDK (`compileSdk = 34`, `minSdk = 26`, target ABI: `arm64-v8a`)
-
-### Build Commands (Windows PowerShell)
+For normal installation, download the latest signed APK from [GitHub Releases](https://github.com/Roinur/stock-tracker/releases) and install it on your device, or install via ADB:
 
 ```powershell
-# Run unit tests and build debug APK
-.\build-stock.ps1 -Checks
+adb install -r app-release.apk
+```
 
+Back up your portfolio before replacing an older or differently signed build.
+
+## Build from source
+
+Requirements:
+
+- JDK 21 to run Gradle (compiles Kotlin/Java bytecode for Java 17).
+- Android SDK Platform 34 (`compileSdk = 34`, `minSdk = 26`).
+- An `arm64-v8a` Android device or emulator for the release target.
+
+```powershell
+git clone https://github.com/Roinur/stock-tracker.git
+cd stock-tracker
+.\build-stock.ps1 -Checks
+```
+
+Other build targets:
+
+```powershell
 # Build and install isolated side-by-side QA debug build (com.roinur.stocktracker.qa)
 .\build-stock.ps1 -InstallQa -Checks
 
@@ -56,21 +71,21 @@ A native Android (Jetpack Compose / Material 3) portfolio, fund, cash, and marke
 .\build-stock.ps1 -Release -Checks
 ```
 
-### Release Signing
+Release signing reads values from a gitignored `signing.properties` file, Gradle properties, or environment variables. Copy `signing.properties.example` locally and never commit credentials or keystores. Without signing credentials, `:app:assembleRelease` still compiles an unsigned release APK cleanly.
 
-Release signing credentials are never committed to the repository. To build a signed release APK, create a gitignored `signing.properties` file in the repository root (or provide the same keys via Gradle properties / environment variables):
+### Neutral screenshot workflow (GitHub showcase mode)
 
-```properties
-STOCK_RELEASE_STORE_FILE=path/to/release.keystore
-STOCK_RELEASE_STORE_PASSWORD=your-store-password
-STOCK_RELEASE_KEY_ALIAS=your-key-alias
-STOCK_RELEASE_KEY_PASSWORD=your-key-password
-```
+Type `github` into the **Holdings** search bar to toggle a synthetic in-memory demo portfolio for neutral screenshots. Type `github` again (or restart the app) to restore your real portfolio. Demo data is never saved to disk or written to automatic backups.
 
-If `signing.properties` is omitted, `:app:assembleRelease` still compiles an unsigned release APK cleanly.
+## Data and network behavior
 
----
+- Portfolio holdings, transactions, custom images, and preferences are stored locally on the device.
+- Network access is used for market quotes, historical charts, FX rates, fundamentals, market search, and optional local-network Desktop Bridge.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+Copyright (c) 2026 Roinur. All rights reserved.
+
+No public source-code license is granted for Stock Tracker source code or artwork; see [LICENSE](LICENSE).
+
+Third-party components retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), including the Bouncy Castle components used to generate Desktop Bridge's per-installation TLS certificate.
