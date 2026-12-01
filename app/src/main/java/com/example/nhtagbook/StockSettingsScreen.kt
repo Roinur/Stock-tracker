@@ -1,8 +1,14 @@
 package com.example.saucetracker
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -12,10 +18,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.saucetracker.widget.StockWidgetSettingsSection
 import java.time.Instant
 import java.time.ZoneId
@@ -65,6 +75,9 @@ internal fun StockSettingsScreen(
             SettingsNote(stockText("No settings match your search.", "Inga inställningar matchar din sökning."))
         }
         matches.forEach { category ->
+            if (category == StockSettingsCategory.ABOUT) {
+                StockAboutHeaderCard()
+            }
             SettingsOptionSection(category, category.localizedSectionTitle(), category.searchTerms, active?.name, query) {
                 when (category) {
                     StockSettingsCategory.APPEARANCE -> {
@@ -281,14 +294,89 @@ internal fun StockSettingsScreen(
 
                     StockSettingsCategory.ABOUT -> {
                         val context = LocalContext.current
-                        val version = remember(context) {
-                            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                        val (versionName, buildNumber) = remember(context) {
+                            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                            val version = packageInfo.versionName.orEmpty().ifBlank { "1.0" }
+                            val build = PackageInfoCompat.getLongVersionCode(packageInfo).toString()
+                            version to build
                         }
-                        Text("Stock Tracker ${version.orEmpty()}", style = MaterialTheme.typography.titleMedium)
+                        StockHomeRule()
+                        StockAboutInfoRow(
+                            label = stockText("Version", "Version"),
+                            value = versionName,
+                        )
+                        StockAboutInfoRow(
+                            label = stockText("Build", "Bygge"),
+                            value = buildNumber,
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StockAboutHeaderCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = StockShapes.Card,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.app_icon),
+                contentDescription = "Stock Tracker",
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(StockShapes.Control),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Stock Tracker",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stockText(
+                        "Your personal portfolio & market tracker.",
+                        "Din personliga portfölj- och marknadsspårare."
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StockAboutInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -301,7 +389,7 @@ private fun StockSettingsCategory.localizedSectionTitle(): String = when (this) 
     StockSettingsCategory.BRIDGE -> stockText("Connection", "Anslutning")
     StockSettingsCategory.SECURITY -> stockText("Access", "Åtkomst")
     StockSettingsCategory.MAINTENANCE -> stockText("Market data and storage", "Marknadsdata och lagring")
-    StockSettingsCategory.ABOUT -> stockText("Version", "Version")
+    StockSettingsCategory.ABOUT -> stockText("App version", "Appversion")
 }
 
 private val StockSettingsCategory.searchTerms: String
@@ -313,7 +401,7 @@ private val StockSettingsCategory.searchTerms: String
         StockSettingsCategory.BRIDGE -> "pairing parkoppling URL access code åtkomstkod nätverk"
         StockSettingsCategory.SECURITY -> "fingerprint biometrics biometri pin applås säkerhet"
         StockSettingsCategory.MAINTENANCE -> "quotes refetch delete clear rensa hämta om underhåll"
-        StockSettingsCategory.ABOUT -> "version om appen"
+        StockSettingsCategory.ABOUT -> "version build bygge om appen"
     }
 
 @Composable

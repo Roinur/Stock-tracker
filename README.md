@@ -6,7 +6,7 @@ A native Android (Jetpack Compose / Material 3) portfolio, fund, cash, and marke
 
 ## Screenshots
 
-Stock Tracker 2.0 on a real device using the built-in synthetic GitHub showcase dataset.
+Stock Tracker 1.0 on a real device using the built-in synthetic GitHub showcase dataset.
 
 <table>
 <tr>
