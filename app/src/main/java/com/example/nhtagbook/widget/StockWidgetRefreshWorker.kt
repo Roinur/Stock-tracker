@@ -1,0 +1,80 @@
+package com.example.saucetracker.widget
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.saucetracker.stock.StockLocalStore
+import com.example.saucetracker.stock.StockRepository
+import com.example.saucetracker.stock.isCashSymbol
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+
+class StockWidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val context = applicationContext
+        if (!StockWidgetProvider.hasDataConsumers(context) || stockWidgetHidden(context)) return Result.success()
+        val holdings = StockLocalStore(context).loadHoldings().filterNot { isCashSymbol(it.symbol) }
+        val symbols = holdings.map { StockRepository.normalizeSymbol(it.symbol) }.distinct()
+        val funds = holdings.filter(::widgetFund).mapTo(hashSetOf()) { StockRepository.normalizeSymbol(it.symbol) }
+        val cached = loadWidgetQuotes(context).filterKeys { it in symbols }.toMutableMap()
+        // Rotate through large lists. All rows are displayed regardless of this network budget.
+        val refresh = symbols.sortedBy { cached[it]?.fetchedAt ?: 0L }.take(24)
+        val repo = StockRepository()
+        for (batch in refresh.chunked(6)) {
+            if (isStopped || stockWidgetHidden(context)) return Result.success()
+            val fetched = coroutineScope {
+                batch.map { symbol ->
+                    async {
+                        val regular = async { repo.fetchQuickQuote(symbol) }
+                        val session = async { repo.fetchExtendedQuote(symbol) }
+                        val daily = regular.await()?.takeIf { it.price.isFinite() && it.price > 0 }
+                        val extended = session.await()
+                        val fund = symbol in funds
+                        symbol to WidgetQuotes(
+                            regular = newestWidgetQuote(cached[symbol]?.regular, daily?.let {
+                                WidgetRegularQuote(it.price, it.changePercent, it.currency, it.lastUpdateEpochSec,
+                                    it.latestPoint?.date?.takeIf { fund })
+                            }, fund),
+                            session = extended?.let {
+                                WidgetSessionQuote(it.changeAmount, it.currency, it.preMarket, it.epochSeconds, it.validUntilEpochSeconds)
+                            } ?: cached[symbol]?.session?.takeIf { it.validUntil > Instant.now().epochSecond },
+                            fetchedAt = Instant.now().epochSecond,
+                        )
+                    }
+                }.awaitAll()
+            }
+            cached.putAll(fetched)
+        }
+        if (!stockWidgetHidden(context) && StockWidgetProvider.hasDataConsumers(context)) {
+            saveWidgetQuotes(context, cached)
+            StockWidgetProvider.refresh(context)
+            StockWidgetFxWorker.request(context)
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val WORK = "stock_widget_market_data"
+
+        internal fun schedule(context: Context) {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK, ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<StockWidgetRefreshWorker>(30, TimeUnit.MINUTES)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build()
+            )
+        }
+
+        internal fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK)
+        }
+    }
+}

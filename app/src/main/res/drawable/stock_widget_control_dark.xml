@@ -1,0 +1,4 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#40F4EAE5">
+    <item android:drawable="@drawable/stock_widget_badge_dark" />
+    <item android:id="@android:id/mask" android:drawable="@drawable/stock_widget_badge_dark" />
+</ripple>

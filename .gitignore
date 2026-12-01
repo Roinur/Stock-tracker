@@ -1,0 +1,22 @@
+# Ignore Gradle project-specific cache directory
+.gradle*/
+.android*/
+.home/
+.tmp*/
+_tmp*/
+.tmp_*
+_tmp_*
+
+# Ignore Gradle build output directory
+build/
+outputs/
+local.properties
+signing.properties
+*.keystore
+*.jks
+*.p12
+*.apk
+*.apk.sha256
+gradle-*-bin.zip
+hs_err_pid*.log
+replay_pid*.log
