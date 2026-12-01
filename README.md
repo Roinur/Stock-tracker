@@ -39,7 +39,7 @@ Stock Tracker 2.0 on a real device using the built-in synthetic GitHub showcase 
 
 Android 8.0 (API 26) or newer on `arm64-v8a` is required.
 
-For normal installation, download the latest signed APK from [GitHub Releases](https://github.com/Roinur/stock-tracker/releases) and install it on your device, or install via ADB:
+For normal installation, download the latest signed APK from [GitHub Releases](https://github.com/Roinur/Stock-tracker/releases) and install it on your device, or install via ADB:
 
 ```powershell
 adb install -r app-release.apk
@@ -56,8 +56,8 @@ Requirements:
 - An `arm64-v8a` Android device or emulator for the release target.
 
 ```powershell
-git clone https://github.com/Roinur/stock-tracker.git
-cd stock-tracker
+git clone https://github.com/Roinur/Stock-tracker.git
+cd Stock-tracker
 .\build-stock.ps1 -Checks
 ```
 
