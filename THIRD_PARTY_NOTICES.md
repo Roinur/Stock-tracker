@@ -38,3 +38,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 Component: `junit:junit:4.13.2`
 Project: https://junit.org/junit4/
 License: Eclipse Public License 1.0 (https://www.eclipse.org/legal/epl-v10.html)
+
+---
+
+## External Market Data, Fund & Logo Sources
+
+Stock Tracker is an independent, unofficial personal portfolio app and is not affiliated with, endorsed by, or sponsored by any of the providers listed below. Market quotes, historical charts, FX rates, fund NAVs, fundamentals, and logos are fetched directly from the device at runtime and remain subject to each provider's respective terms of service, trademarks, and availability.
+
+### Market Quotes, Charts, FX & Fundamentals
+
+- **Yahoo Finance** (`query1.finance.yahoo.com`, `finance.yahoo.com`) — primary source for stock/ETF quotes, extended-hours quotes, historical & intraday charts, market indices, FX rates, dividends, earnings, fundamentals, and market search.
+- **Stooq** (`stooq.com`) — fallback historical and daily quote data.
+- **Nasdaq** (`api.nasdaq.com`, `www.nasdaq.com`) — fallback quote/summary data and external quote links.
+- **Stock Analysis** (`stockanalysis.com`) — fallback valuation ratios and financial statement history.
+- **AllInvestView** (`www.allinvestview.com`) — fallback financial and valuation metrics.
+- **OpenFIGI** (`api.openfigi.com`) — ISIN-to-ticker / instrument resolution.
+- **EODHD** (`eodhd.com`) — fallback symbol/ISIN search resolution.
+
+### Nordic / ISIN Fund Data
+
+- **Avanza** (`www.avanza.se`) — Swedish/Nordic fund lookup, NAV quotes, and historical chart data by ISIN.
+- **Länsförsäkringar / Fondlista** (`www.lansforsakringar.se`, `lf.fondlista.se`, `lf-be.fondlista.se`) — fallback fund NAV and historical performance data.
+
+### Logos & External Links
+
+- **CompaniesLogo** (`companieslogo.com`) and **TickerLogos CDN** (`cdn.tickerlogos.com`) — company and ticker logos (with Google favicon fallback where applicable).
+- **External quote pages** opened in the user's browser on tap: Yahoo Finance, Avanza, Nasdaq, NYSE (`www.nyse.com`), and TradingView (`www.tradingview.com`).

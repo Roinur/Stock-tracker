@@ -80,7 +80,8 @@ Type `github` into the **Holdings** search bar to toggle a synthetic in-memory d
 ## Data and network behavior
 
 - Portfolio holdings, transactions, custom images, and preferences are stored locally on the device.
-- Network access is used for market quotes, historical charts, FX rates, fundamentals, market search, and optional local-network Desktop Bridge.
+- Network access is used to fetch quotes, charts, FX rates, fund NAVs, fundamentals, and logos directly from public third-party endpoints (primarily Yahoo Finance, with Avanza/Fondlista for Nordic ISIN funds and Stooq/Nasdaq/Stock Analysis/OpenFIGI/AllInvestView/EODHD as fallbacks), as well as for the optional local-network Desktop Bridge. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list of external sources.
+- Endpoint availability and response formats are outside the project's control; Stock Tracker is an independent app not affiliated with any data provider.
 
 ## License
 
