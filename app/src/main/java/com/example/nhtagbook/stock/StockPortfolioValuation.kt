@@ -1,6 +1,8 @@
 package com.example.saucetracker.stock
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -839,6 +841,7 @@ object StockPortfolioValuationEngine {
         preferredCurrency: String?,
         converter: StockCurrencyConverter,
         dayOnly: Boolean,
+        fundNavObservations: Map<String, FundNavObservation> = emptyMap(),
     ): List<StockHistoricalPoint> {
         val active = holdings.filter { it.shares > 0.0 || isCashSymbol(it.symbol) }
         if (active.isEmpty()) return emptyList()
@@ -860,15 +863,19 @@ object StockPortfolioValuationEngine {
             )
 
         data class IntradaySeriesEntry(
+            val symbol: String,
+            val isCash: Boolean,
             val shareFxFactor: Double,
             val points: List<StockHistoricalPoint>,
             val dailyPoints: List<StockHistoricalPoint>,
+            val snapshot: StockSnapshot?,
             val fallbackPrice: Double,
         )
 
         val entries = active.mapNotNull { holding ->
             val norm = StockRepository.normalizeSymbol(holding.symbol)
             val snap = snapshots[norm]
+            val cash = isCashSymbol(holding.symbol)
             val sourceCurrency = inferCurrency(holding.symbol, snap?.currency)
             val fxRate = converter.resolveRate(sourceCurrency, targetCurrency) ?: return@mapNotNull null
             val pts = cleanAndSortIntradayPoints(intradayBySymbol[norm].orEmpty())
@@ -876,7 +883,7 @@ object StockPortfolioValuationEngine {
                 ?: holding.buyPrice.takeIf { it.isFinite() && it > 0.0 }
                 ?: pts.lastOrNull()?.close
                 ?: 0.0
-            val dailyPoints: List<StockHistoricalPoint> = if (pts.isEmpty() && !isCashSymbol(holding.symbol)) {
+            val dailyPoints: List<StockHistoricalPoint> = if (pts.isEmpty() && !cash) {
                 val baseDaily = snap?.history
                     .orEmpty()
                     .filter { it.close.isFinite() && it.close > 0.0 }
@@ -892,9 +899,12 @@ object StockPortfolioValuationEngine {
             }
             if (pts.isEmpty() && dailyPoints.isEmpty() && fallback <= 0.0) return@mapNotNull null
             IntradaySeriesEntry(
+                symbol = norm,
+                isCash = cash,
                 shareFxFactor = holding.shares.coerceAtLeast(0.0) * fxRate,
                 points = pts,
                 dailyPoints = dailyPoints,
+                snapshot = snap,
                 fallbackPrice = fallback,
             )
         }
@@ -923,20 +933,85 @@ object StockPortfolioValuationEngine {
             allTimestamps
         }
 
+        val latestDate = selectedTimestamps.last().second
+        val hasPrevCloseAnchor = dayOnly && selectedTimestamps.first().second.isBefore(latestDate)
+        val systemZone = ZoneId.systemDefault()
+        // For Today (1D), align both stocks (official previousClose -> live regularMarketPrice)
+        // and funds whose NAV update became visible today (prior NAV -> current NAV) so
+        // Show All (1D) == Portfolio (1D) + Funds (1D) == Widget "Savings today".
+        val dayAnchors: Array<Pair<Double, Double>?> = if (dayOnly) {
+            Array(entries.size) { i ->
+                val entry = entries[i]
+                val snap = entry.snapshot
+                if (entry.isCash) {
+                    null
+                } else if (entry.points.isEmpty()) {
+                    val navDate = snap?.fundNavDate(latestDate)
+                    val obs = fundNavObservations[entry.symbol]
+                    val visibleDate = resolveFundVisibleDate(obs?.priceDate, obs?.visibleDate, navDate, latestDate)
+                    if (visibleDate == latestDate && entry.fallbackPrice > 0.0) {
+                        val priorFromHistory = if (
+                            navDate != null &&
+                            entry.dailyPoints.size >= 2 &&
+                            entry.dailyPoints.last().date == navDate
+                        ) {
+                            entry.dailyPoints[entry.dailyPoints.lastIndex - 1].close
+                        } else {
+                            null
+                        }
+                        val pct = snap?.changePercent?.takeIf { it.isFinite() && it > -100.0 }
+                        val priorFromPct = pct?.let {
+                            (entry.fallbackPrice / (1.0 + it / 100.0)).takeIf { v -> v.isFinite() && v > 0.0 }
+                        }
+                        val startPrice = priorFromHistory ?: priorFromPct ?: entry.fallbackPrice
+                        startPrice to entry.fallbackPrice
+                    } else {
+                        entry.fallbackPrice to entry.fallbackPrice
+                    }
+                } else {
+                    val snapPrice = snap?.price?.takeIf { it.isFinite() && it > 0.0 }
+                    val snapPct = snap?.changePercent?.takeIf { it.isFinite() && it > -100.0 }
+                    val snapDateMatches = snap?.lastUpdateEpochSec != null &&
+                        Instant.ofEpochSecond(snap.lastUpdateEpochSec).atZone(systemZone).toLocalDate() == latestDate
+                    if (snapPrice != null && snapPct != null && snapDateMatches && entry.points.last().date == latestDate) {
+                        val officialPrev = snapPrice / (1.0 + snapPct / 100.0)
+                        if (officialPrev.isFinite() && officialPrev > 0.0) {
+                            officialPrev to snapPrice
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+            }
+        } else {
+            arrayOfNulls(entries.size)
+        }
+
         val cursors = IntArray(entries.size)
-        return selectedTimestamps.map { (epochSec, date) ->
+        val lastTimestampIndex = selectedTimestamps.lastIndex
+        return selectedTimestamps.mapIndexed { idx, (epochSec, date) ->
             var total = 0.0
             for (i in entries.indices) {
                 val entry = entries[i]
                 val pts = entry.points
+                val dayAnchor = dayAnchors[i]
                 val price = when {
+                    dayOnly && pts.isEmpty() && dayAnchor != null -> {
+                        if (hasPrevCloseAnchor && idx == 0) dayAnchor.first else dayAnchor.second
+                    }
                     pts.isNotEmpty() -> {
                         var cursor = cursors[i]
                         while (cursor + 1 < pts.size && (pts[cursor + 1].timestampEpochSec ?: 0L) <= epochSec) {
                             cursor++
                         }
                         cursors[i] = cursor
-                        pts[cursor].close
+                        when {
+                            dayAnchor != null && hasPrevCloseAnchor && idx == 0 -> dayAnchor.first
+                            dayAnchor != null && idx == lastTimestampIndex -> dayAnchor.second
+                            else -> pts[cursor].close
+                        }
                     }
                     entry.dailyPoints.isNotEmpty() -> {
                         val daily = entry.dailyPoints

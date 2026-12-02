@@ -48,7 +48,7 @@ data class StockSnapshot(
     val earningsHistory: List<StockEarningsEvent> = emptyList(),
 )
 
-internal data class FundNavObservation(
+data class FundNavObservation(
     val priceDate: LocalDate,
     val visibleDate: LocalDate,
 )

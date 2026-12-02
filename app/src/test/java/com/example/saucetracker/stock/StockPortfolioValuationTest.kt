@@ -487,6 +487,76 @@ class StockPortfolioValuationTest {
         assertEquals(7_100.0, curve.last().close - curve.first().close, 0.01)
     }
 
+    @Test
+    fun buildIntradayPortfolioHistory_dayOnlyIncludesTodayVisibleT1FundAndMatchesOfficialStockMove() {
+        val mon = LocalDate.of(2026, 11, 30)
+        val tue = LocalDate.of(2026, 12, 1)
+        val wed = LocalDate.of(2026, 12, 2)
+        val wedEpoch = wed.atTime(16, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+
+        val stock = holding(id = 1, symbol = "EVO.ST", shares = 10.0, buyPrice = 100.0, collection = "Portfolio")
+        val visibleTodayFund = holding(id = 2, symbol = "SE0005188836", shares = 100.0, buyPrice = 500.0, collection = "Funds")
+        val alreadySeenFund = holding(id = 3, symbol = "SE0004297927", shares = 10.0, buyPrice = 100.0, collection = "Funds")
+
+        val snapshots = mapOf(
+            // Official stock move: prevClose = 100.0 -> live = 98.0 (-2.0% => -20.0 SEK for 10 shares),
+            // even though intraday 5m bars drifted slightly (100.5 -> 98.2).
+            "EVO.ST" to snapshot("EVO.ST", "SEK", 98.0).copy(
+                changePercent = -2.0,
+                lastUpdateEpochSec = wedEpoch,
+            ),
+            // T-1 fund whose Tue NAV became visible on Wed: 600 -> 615 (+1500 SEK for 100 shares).
+            "SE0005188836" to snapshot(
+                "SE0005188836",
+                "SEK",
+                615.0,
+                history = listOf(
+                    StockHistoricalPoint(mon, 600.0),
+                    StockHistoricalPoint(tue, 615.0),
+                ),
+            ).copy(changePercent = 2.5, earningsDate = tue, exchange = "Fund"),
+            // Fund whose Tue NAV was already visible on Tue: must add 0 on Wed.
+            "SE0004297927" to snapshot(
+                "SE0004297927",
+                "SEK",
+                120.0,
+                history = listOf(
+                    StockHistoricalPoint(mon, 100.0),
+                    StockHistoricalPoint(tue, 120.0),
+                ),
+            ).copy(changePercent = 20.0, earningsDate = tue, exchange = "Fund"),
+        )
+        val intradayBySymbol = mapOf(
+            "EVO.ST" to listOf(
+                StockHistoricalPoint(tue, 100.5, timestampEpochSec = wedEpoch - 86_400L),
+                StockHistoricalPoint(wed, 99.0, timestampEpochSec = wedEpoch - 1_800L),
+                StockHistoricalPoint(wed, 98.2, timestampEpochSec = wedEpoch),
+            ),
+        )
+        val observations = mapOf(
+            "SE0005188836" to FundNavObservation(priceDate = tue, visibleDate = wed),
+            "SE0004297927" to FundNavObservation(priceDate = tue, visibleDate = tue),
+        )
+
+        val dayCurve = StockPortfolioValuationEngine.buildIntradayPortfolioHistory(
+            holdings = listOf(stock, visibleTodayFund, alreadySeenFund),
+            snapshots = snapshots,
+            intradayBySymbol = intradayBySymbol,
+            preferredCurrency = "SEK",
+            converter = StockCurrencyConverter(emptyMap()),
+            dayOnly = true,
+            fundNavObservations = observations,
+        )
+
+        assertEquals(3, dayCurve.size)
+        // Start: stock 10*100 (1000) + visibleTodayFund 100*600 (60000) + alreadySeenFund 10*120 (1200) = 62200
+        assertEquals(62_200.0, dayCurve.first().close, 0.01)
+        // End: stock 10*98 (980) + visibleTodayFund 100*615 (61500) + alreadySeenFund 10*120 (1200) = 63680
+        // Total Today gain = -20 (stock) + +1500 (T-1 fund visible today) + 0 (already seen yesterday) = +1480!
+        assertEquals(63_680.0, dayCurve.last().close, 0.01)
+        assertEquals(1_480.0, dayCurve.last().close - dayCurve.first().close, 0.01)
+    }
+
     private fun position(
         holding: StockHolding,
         snapshot: StockSnapshot,

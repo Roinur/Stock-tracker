@@ -5267,6 +5267,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
     private var lastStockQuickRefreshEpochMs: Long = 0L
     private data class CachedIntradaySeries(val fetchedAtMs: Long, val points: List<StockHistoricalPoint>)
     private val intraday5mCache = java.util.concurrent.ConcurrentHashMap<String, CachedIntradaySeries>()
+    private val intraday15mCache = java.util.concurrent.ConcurrentHashMap<String, CachedIntradaySeries>()
     private val intraday1hCache = java.util.concurrent.ConcurrentHashMap<String, CachedIntradaySeries>()
     private var portfolioIntradayJob: Job? = null
     private var marketIndicesLoadedOnce = false
@@ -9223,7 +9224,9 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
     ): List<StockHistoricalPoint> {
         if (points.size < 2) return points
         val sorted = points.sortedBy { it.timestampEpochSec ?: it.date.atStartOfDay(java.time.ZoneOffset.UTC).toEpochSecond() }
-        if (range == StockChartRange.MONTH) return sorted.chartWindow(range, null) { it.date }
+        if (range == StockChartRange.WEEK || range == StockChartRange.MONTH) {
+            return sorted.chartWindow(range, null) { it.date }
+        }
         if (range != StockChartRange.DAY) return sorted
         val latestDate = sorted.last().date
         val todayPts = sorted.filter { it.date == latestDate }
@@ -9244,7 +9247,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         }
         val now = System.currentTimeMillis()
         return when (range) {
-            StockChartRange.DAY, StockChartRange.WEEK -> {
+            StockChartRange.DAY -> {
                 val cached = intraday5mCache[key]
                 val series = if (cached != null && (now - cached.fetchedAtMs) < 90_000L && cached.points.size >= 2) {
                     cached.points
@@ -9252,6 +9255,19 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                     val fetched = stockRepository.fetchIntradayPoints(cleaned, interval = "5m", range = "5d")
                     if (fetched.size >= 2) {
                         intraday5mCache[key] = CachedIntradaySeries(now, fetched)
+                    }
+                    fetched
+                }
+                sliceIntradayForRange(series, range)
+            }
+            StockChartRange.WEEK -> {
+                val cached = intraday15mCache[key]
+                val series = if (cached != null && (now - cached.fetchedAtMs) < 180_000L && cached.points.size >= 2) {
+                    cached.points
+                } else {
+                    val fetched = stockRepository.fetchIntradayPoints(cleaned, interval = "15m", range = "1mo")
+                    if (fetched.size >= 2) {
+                        intraday15mCache[key] = CachedIntradaySeries(now, fetched)
                     }
                     fetched
                 }
@@ -9322,7 +9338,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                         async {
                             val key = sym.uppercase(Locale.US)
                             val series = when (range) {
-                                StockChartRange.DAY, StockChartRange.WEEK -> {
+                                StockChartRange.DAY -> {
                                     val cached = intraday5mCache[key]
                                     if (!forceRefresh && cached != null && (now - cached.fetchedAtMs) < 90_000L && cached.points.size >= 2) {
                                         cached.points
@@ -9330,6 +9346,18 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                                         val fetched = stockRepository.fetchIntradayPoints(sym, interval = "5m", range = "5d")
                                         if (fetched.size >= 2) {
                                             intraday5mCache[key] = CachedIntradaySeries(now, fetched)
+                                        }
+                                        fetched
+                                    }
+                                }
+                                StockChartRange.WEEK -> {
+                                    val cached = intraday15mCache[key]
+                                    if (!forceRefresh && cached != null && (now - cached.fetchedAtMs) < 180_000L && cached.points.size >= 2) {
+                                        cached.points
+                                    } else {
+                                        val fetched = stockRepository.fetchIntradayPoints(sym, interval = "15m", range = "1mo")
+                                        if (fetched.size >= 2) {
+                                            intraday15mCache[key] = CachedIntradaySeries(now, fetched)
                                         }
                                         fetched
                                     }
@@ -9348,7 +9376,11 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                                 }
                                 else -> emptyList()
                             }
-                            sym to if (range == StockChartRange.MONTH) sliceIntradayForRange(series, range) else series
+                            sym to if (range == StockChartRange.WEEK || range == StockChartRange.MONTH) {
+                                sliceIntradayForRange(series, range)
+                            } else {
+                                series
+                            }
                         }
                     }.associate { it.await() }
                 }
@@ -9361,6 +9393,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                 preferredCurrency = targetCurrency,
                 converter = converter,
                 dayOnly = range == StockChartRange.DAY,
+                fundNavObservations = stockLocalStore.loadFundNavObservations(),
             )
             stockPortfolioIntradayHistory = built
             stockPortfolioIntradayRange = range

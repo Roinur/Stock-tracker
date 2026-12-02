@@ -68,10 +68,12 @@ import com.example.saucetracker.stock.StockRepository
 import com.example.saucetracker.stock.StockSearchResult
 import com.example.saucetracker.stock.StockTransactionType
 import com.example.saucetracker.stock.isCashSymbol
+import com.example.saucetracker.stock.previousBusinessDay
 import com.example.saucetracker.stock.stockIdentifierValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -539,8 +541,23 @@ private fun StockOverviewTab(
         sorted.previousChartWindow(vm.stockChartRange, windowBack + 1) { it.date }
     }
     val dailyPortfolioSlice = remember(sorted, vm.stockChartRange, anchorDate, windowBack) {
-        if (windowBack > 0) sorted.previousChartWindow(vm.stockChartRange, windowBack) { it.date }
-        else sorted.chartWindow(vm.stockChartRange, anchorDate) { it.date }
+        if (windowBack > 0) {
+            sorted.previousChartWindow(vm.stockChartRange, windowBack) { it.date }
+        } else {
+            val today = LocalDate.now()
+            val aligned = if (
+                (vm.stockChartRange == StockChartRange.WEEK || vm.stockChartRange == StockChartRange.MONTH) &&
+                sorted.isNotEmpty() &&
+                today.dayOfWeek != DayOfWeek.SATURDAY &&
+                today.dayOfWeek != DayOfWeek.SUNDAY &&
+                sorted.last().date == previousBusinessDay(today)
+            ) {
+                sorted + sorted.last().copy(date = today)
+            } else {
+                sorted
+            }
+            aligned.chartWindow(vm.stockChartRange, anchorDate) { it.date }
+        }
     }
     val dailyActiveHistoryPoints = remember(dailyPortfolioSlice) {
         dailyPortfolioSlice.map { StockHistoricalPoint(date = it.date, close = it.returnIndex) }
