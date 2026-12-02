@@ -828,8 +828,9 @@ object StockPortfolioValuationEngine {
 
     /**
      * Builds a high-resolution intraday (5m / 1h) portfolio curve across [holdings] using
-     * [intradayBySymbol] (keyed by normalized symbol). Funds & cash stay smoothly anchored at their
-     * current value while actively traded stocks update at every intraday timestamp.
+     * [intradayBySymbol] (keyed by normalized symbol). Actively traded stocks update at every
+     * intraday timestamp, funds follow their daily NAV history across dates, and cash stays
+     * smoothly anchored at its current value.
      */
     fun buildIntradayPortfolioHistory(
         holdings: List<StockHolding>,
@@ -861,6 +862,7 @@ object StockPortfolioValuationEngine {
         data class IntradaySeriesEntry(
             val shareFxFactor: Double,
             val points: List<StockHistoricalPoint>,
+            val dailyPoints: List<StockHistoricalPoint>,
             val fallbackPrice: Double,
         )
 
@@ -874,10 +876,25 @@ object StockPortfolioValuationEngine {
                 ?: holding.buyPrice.takeIf { it.isFinite() && it > 0.0 }
                 ?: pts.lastOrNull()?.close
                 ?: 0.0
-            if (pts.isEmpty() && fallback <= 0.0) return@mapNotNull null
+            val dailyPoints: List<StockHistoricalPoint> = if (pts.isEmpty() && !isCashSymbol(holding.symbol)) {
+                val baseDaily = snap?.history
+                    .orEmpty()
+                    .filter { it.close.isFinite() && it.close > 0.0 }
+                    .sortedBy(StockHistoricalPoint::date)
+                val navDate = snap?.fundNavDate()
+                if (navDate != null && fallback > 0.0 && (baseDaily.isEmpty() || navDate.isAfter(baseDaily.last().date))) {
+                    baseDaily + StockHistoricalPoint(date = navDate, close = fallback)
+                } else {
+                    baseDaily
+                }
+            } else {
+                emptyList()
+            }
+            if (pts.isEmpty() && dailyPoints.isEmpty() && fallback <= 0.0) return@mapNotNull null
             IntradaySeriesEntry(
                 shareFxFactor = holding.shares.coerceAtLeast(0.0) * fxRate,
                 points = pts,
+                dailyPoints = dailyPoints,
                 fallbackPrice = fallback,
             )
         }
@@ -912,15 +929,28 @@ object StockPortfolioValuationEngine {
             for (i in entries.indices) {
                 val entry = entries[i]
                 val pts = entry.points
-                val price = if (pts.isEmpty()) {
-                    entry.fallbackPrice
-                } else {
-                    var cursor = cursors[i]
-                    while (cursor + 1 < pts.size && (pts[cursor + 1].timestampEpochSec ?: 0L) <= epochSec) {
-                        cursor++
+                val price = when {
+                    pts.isNotEmpty() -> {
+                        var cursor = cursors[i]
+                        while (cursor + 1 < pts.size && (pts[cursor + 1].timestampEpochSec ?: 0L) <= epochSec) {
+                            cursor++
+                        }
+                        cursors[i] = cursor
+                        pts[cursor].close
                     }
-                    cursors[i] = cursor
-                    pts[cursor].close
+                    entry.dailyPoints.isNotEmpty() -> {
+                        val daily = entry.dailyPoints
+                        var cursor = cursors[i]
+                        while (cursor + 1 < daily.size && !daily[cursor + 1].date.isAfter(date)) {
+                            cursor++
+                        }
+                        while (cursor > 0 && daily[cursor].date.isAfter(date)) {
+                            cursor--
+                        }
+                        cursors[i] = cursor
+                        daily[cursor].close
+                    }
+                    else -> entry.fallbackPrice
                 }
                 total += price * entry.shareFxFactor
             }

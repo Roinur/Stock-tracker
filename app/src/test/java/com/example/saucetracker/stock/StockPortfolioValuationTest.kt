@@ -441,6 +441,52 @@ class StockPortfolioValuationTest {
         dividendHistory = emptyList(),
     )
 
+    @Test
+    fun buildIntradayPortfolioHistory_includesFundDailyNavMovementInShowAll() {
+        val startDate = LocalDate.of(2026, 11, 25)
+        val midDate = LocalDate.of(2026, 11, 28)
+        val endDate = LocalDate.of(2026, 12, 1)
+        val stock = holding(id = 1, symbol = "EVO.ST", shares = 10.0, buyPrice = 100.0, collection = "Portfolio")
+        val fund = holding(id = 2, symbol = "SE0005188836", shares = 100.0, buyPrice = 500.0, collection = "Funds")
+
+        val snapshots = mapOf(
+            "EVO.ST" to snapshot("EVO.ST", "SEK", 110.0),
+            "SE0005188836" to snapshot(
+                "SE0005188836",
+                "SEK",
+                570.0,
+                history = listOf(
+                    StockHistoricalPoint(startDate, 500.0),
+                    StockHistoricalPoint(midDate, 530.0),
+                    StockHistoricalPoint(endDate, 570.0),
+                ),
+            ),
+        )
+        val intradayBySymbol = mapOf(
+            "EVO.ST" to listOf(
+                StockHistoricalPoint(startDate, 100.0, timestampEpochSec = 1_000L),
+                StockHistoricalPoint(midDate, 105.0, timestampEpochSec = 2_000L),
+                StockHistoricalPoint(endDate, 110.0, timestampEpochSec = 3_000L),
+            ),
+        )
+
+        val curve = StockPortfolioValuationEngine.buildIntradayPortfolioHistory(
+            holdings = listOf(stock, fund),
+            snapshots = snapshots,
+            intradayBySymbol = intradayBySymbol,
+            preferredCurrency = "SEK",
+            converter = StockCurrencyConverter(emptyMap()),
+            dayOnly = false,
+        )
+
+        assertEquals(3, curve.size)
+        // Start: stock 10*100 (1000) + fund 100*500 (50000) = 51000
+        assertEquals(51_000.0, curve.first().close, 0.01)
+        // End: stock 10*110 (1100) + fund 100*570 (57000) = 58100 -> total gain = +100 + +7000 = +7100!
+        assertEquals(58_100.0, curve.last().close, 0.01)
+        assertEquals(7_100.0, curve.last().close - curve.first().close, 0.01)
+    }
+
     private fun position(
         holding: StockHolding,
         snapshot: StockSnapshot,
