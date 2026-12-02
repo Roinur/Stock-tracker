@@ -243,6 +243,7 @@ import com.example.saucetracker.stock.StockHolding
 import com.example.saucetracker.stock.CashInterestCadence
 import com.example.saucetracker.stock.StockDetailPayload
 import com.example.saucetracker.stock.StockLocalStore
+import com.example.saucetracker.stock.fundNavDate
 import com.example.saucetracker.stock.StockHoldingMetrics
 import com.example.saucetracker.stock.StockPortfolioActivityRow
 import com.example.saucetracker.stock.StockPortfolioPoint
@@ -5257,6 +5258,8 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
     private var marketIndicesRequestGeneration = 0L
     var stockQuickRefreshing by mutableStateOf(false)
         private set
+    var stockRefetchingCode by mutableStateOf<Int?>(null)
+        private set
     var stockPortfolioIntradayHistory by mutableStateOf<List<StockHistoricalPoint>>(emptyList())
         private set
     var stockPortfolioIntradayRange by mutableStateOf<StockChartRange?>(null)
@@ -6291,6 +6294,20 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
     private fun persistStockSnapshots(nextSnapshots: Map<String, StockSnapshot>) {
         stockSnapshots = nextSnapshots
         if (githubDemoModeEnabled) return
+        val fundCollectionSymbols = stockHoldings
+            .filter { it.collectionName.equals(STOCK_COLLECTION_FUNDS, ignoreCase = true) }
+            .mapTo(hashSetOf()) { StockRepository.normalizeSymbol(it.symbol) }
+        val fundDates = buildMap<String, LocalDate> {
+            nextSnapshots.forEach { (symbol, snapshot) ->
+                val normalized = StockRepository.normalizeSymbol(symbol)
+                if (normalized in fundCollectionSymbols || isFundHoldingOrSymbol(normalized, snapshot)) {
+                    snapshot.fundNavDate()?.let { put(normalized, it) }
+                }
+            }
+        }
+        if (fundDates.isNotEmpty()) {
+            stockLocalStore.recordFundNavObservations(fundDates)
+        }
         stockLocalStore.saveSnapshotCache(stockSnapshots)
     }
 
@@ -8997,12 +9014,20 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         if (!isStockMode || githubDemoModeEnabled) return
         if (stockQuickRefreshing) return
         val generation = stockPortfolioGeneration
-        val candidates = (activeStockHoldings() + stockHoldings.filter { it.shares > 0.0 })
+        val relevantHoldings = (activeStockHoldings() + stockHoldings.filter { it.shares > 0.0 })
             .filterNot(::isCashHolding)
             .filter { holding ->
                 holding.shares > 0.0 ||
-                    holding.collectionName.equals(STOCK_COLLECTION_WATCHLIST, ignoreCase = true)
+                    holding.collectionName.equals(STOCK_COLLECTION_WATCHLIST, ignoreCase = true) ||
+                    holding.collectionName.equals(STOCK_COLLECTION_FUNDS, ignoreCase = true)
             }
+        val fundSymbols = relevantHoldings
+            .filter { holding ->
+                holding.collectionName.equals(STOCK_COLLECTION_FUNDS, ignoreCase = true) ||
+                    isFundHoldingOrSymbol(holding.symbol, stockSnapshots[StockRepository.normalizeSymbol(holding.symbol)])
+            }
+            .mapTo(hashSetOf()) { StockRepository.normalizeSymbol(it.symbol) }
+        val candidates = relevantHoldings
             .map { StockRepository.normalizeSymbol(it.symbol) }
             .distinct()
         if (candidates.isEmpty()) {
@@ -9019,7 +9044,36 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                 val (quickQuotes, fetchedIndices) = withContext(Dispatchers.IO) {
                     coroutineScope {
                         val quoteJobs = candidates.map { sym ->
-                            async { sym to stockRepository.fetchQuickQuote(sym) }
+                            async {
+                                val quick = try {
+                                    stockRepository.fetchQuickQuote(sym)
+                                        ?: if (sym in fundSymbols) {
+                                            stockRepository.fetchSnapshot(sym).getOrNull()?.let { snap ->
+                                                val navDate = snap.fundNavDate()
+                                                val nowEpoch = snap.lastUpdateEpochSec ?: (System.currentTimeMillis() / 1000L)
+                                                val normalizedSnap = snap.copy(symbol = sym, lastUpdateEpochSec = nowEpoch)
+                                                StockRepository.StockQuickQuote(
+                                                    symbol = sym,
+                                                    price = normalizedSnap.price,
+                                                    changePercent = normalizedSnap.changePercent,
+                                                    lastUpdateEpochSec = nowEpoch,
+                                                    latestPoint = navDate?.let { StockHistoricalPoint(date = it, close = normalizedSnap.price) }
+                                                        ?: normalizedSnap.history.lastOrNull(),
+                                                    currency = normalizedSnap.currency,
+                                                    fundPriceDate = navDate,
+                                                    fundSnapshot = normalizedSnap,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                sym to quick
+                            }
                         }
                         val selectedSpecs = com.example.saucetracker.stock.MarketIndexCatalog.resolveSelectedSpecs(selectedMarketIndexSymbols)
                         val indicesJob = async {
@@ -9055,7 +9109,73 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                             intraday5mCache[sym] = CachedIntradaySeries(cacheNow, quick.intraday5mPoints)
                         }
                         val existing = updatedSnapshots[sym]
-                        if (existing != null) {
+                        val freshFundSnapshot = quick.fundSnapshot
+                        if (freshFundSnapshot != null) {
+                            val existingNavDate = existing?.fundNavDate()
+                            val incomingNavDate = quick.fundPriceDate ?: freshFundSnapshot.fundNavDate()
+                            val incomingIsOlder = existing != null &&
+                                existingNavDate != null &&
+                                (incomingNavDate == null || incomingNavDate.isBefore(existingNavDate))
+                            val sameCurrency = existing == null ||
+                                existing.currency == null ||
+                                (freshFundSnapshot.currency ?: quick.currency) == null ||
+                                existing.currency.equals(freshFundSnapshot.currency ?: quick.currency, ignoreCase = true)
+                            if (incomingIsOlder) {
+                                // Never roll back headline price/percentage/NAV date to an older response;
+                                // only backfill missing historical dates without replacing existing points.
+                                if (sameCurrency && freshFundSnapshot.history.isNotEmpty()) {
+                                    val byDate = freshFundSnapshot.history.associateByTo(linkedMapOf()) { it.date }
+                                    existing!!.history.forEach { byDate[it.date] = it }
+                                    val backfilledHistory = byDate.values.sortedBy { it.date }
+                                    if (backfilledHistory.size > existing.history.size) {
+                                        updatedSnapshots[sym] = existing.copy(history = backfilledHistory)
+                                        updatedCount += 1
+                                    }
+                                }
+                            } else {
+                                val mergedHistory = if (existing != null && sameCurrency && existing.history.isNotEmpty()) {
+                                    val byDate = existing.history.associateByTo(linkedMapOf()) { it.date }
+                                    freshFundSnapshot.history.forEach { byDate[it.date] = it }
+                                    byDate.values.sortedBy { it.date }
+                                } else {
+                                    freshFundSnapshot.history
+                                }
+                                val derivedChange = if (
+                                    incomingNavDate != null &&
+                                    mergedHistory.size >= 2 &&
+                                    mergedHistory.last().date == incomingNavDate
+                                ) {
+                                    val prev = mergedHistory[mergedHistory.lastIndex - 1].close
+                                    val latest = mergedHistory.last().close
+                                    if (prev.isFinite() && prev > 0.0 && latest.isFinite()) {
+                                        ((latest - prev) / prev) * 100.0
+                                    } else {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                                val compatibleExistingChange = if (
+                                    existing != null && sameCurrency && existingNavDate == incomingNavDate
+                                ) {
+                                    existing.changePercent
+                                } else {
+                                    null
+                                }
+                                updatedSnapshots[sym] = freshFundSnapshot.copy(
+                                    symbol = sym,
+                                    name = freshFundSnapshot.name.ifBlank { existing?.name.orEmpty() },
+                                    logoUrl = freshFundSnapshot.logoUrl?.takeIf { it.isNotBlank() } ?: existing?.logoUrl,
+                                    price = quick.price,
+                                    changePercent = quick.changePercent ?: derivedChange ?: compatibleExistingChange,
+                                    lastUpdateEpochSec = quick.lastUpdateEpochSec ?: existing?.lastUpdateEpochSec,
+                                    earningsDate = incomingNavDate ?: freshFundSnapshot.earningsDate,
+                                    history = mergedHistory,
+                                    currency = freshFundSnapshot.currency ?: quick.currency ?: existing?.currency,
+                                )
+                                updatedCount += 1
+                            }
+                        } else if (existing != null) {
                             val nextHistory = if (quick.latestPoint != null) {
                                 val byDate = existing.history.associateByTo(linkedMapOf()) { it.date }
                                 byDate[quick.latestPoint.date] = quick.latestPoint
@@ -11619,7 +11739,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
     fun refetchCode(code: Int) {
         if (code <= 0) return
         if (isStockMode) {
-            if (stockBackupBusy) return
+            if (stockBackupBusy || stockRefetchingCode == code) return
             val generation = stockPortfolioGeneration
             val holding = stockHoldingForCode(code)
             if (holding == null) return
@@ -11627,34 +11747,41 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                 setStatus("Cash entries are local only and do not need re-fetch.")
                 return
             }
+            stockRefetchingCode = code
             viewModelScope.launch {
-                setStatus("Refreshing ${StockRepository.displayTicker(holding.symbol)}...")
-                val result = withContext(Dispatchers.IO) {
-                    stockRepository.fetchSnapshot(holding.symbol)
-                }
-                if (generation != stockPortfolioGeneration || stockHoldingForCode(code)?.symbol != holding.symbol) return@launch
-                result.onSuccess { snapshot ->
-                    val holdingKey = StockRepository.normalizeSymbol(holding.symbol)
-                    val snapKey = StockRepository.normalizeSymbol(snapshot.symbol)
-                    val updates = buildMap {
-                        put(snapKey, snapshot)
-                        put(holdingKey, snapshot.copy(symbol = holdingKey))
+                try {
+                    setStatus("Refreshing ${StockRepository.displayTicker(holding.symbol)}...")
+                    val result = withContext(Dispatchers.IO) {
+                        stockRepository.fetchSnapshot(holding.symbol)
                     }
-                    persistStockSnapshots(stockSnapshots + updates)
-                    persistStockHoldings(
-                        stockHoldings.map { existing ->
-                            if (existing.id == holding.id) {
-                                existing.copy(companyName = snapshot.name.ifBlank { existing.companyName })
-                            } else {
-                                existing
-                            }
+                    if (generation != stockPortfolioGeneration || stockHoldingForCode(code)?.symbol != holding.symbol) return@launch
+                    result.onSuccess { snapshot ->
+                        val holdingKey = StockRepository.normalizeSymbol(holding.symbol)
+                        val snapKey = StockRepository.normalizeSymbol(snapshot.symbol)
+                        val updates = buildMap {
+                            put(snapKey, snapshot)
+                            put(holdingKey, snapshot.copy(symbol = holdingKey))
                         }
-                    )
-                    refreshStockCollections(code)
-                    setStatus("Refreshed ${snapshot.displaySymbol}.")
-                }.onFailure { exc ->
-                    errorDialogMessage = exc.message ?: "Could not refresh stock data."
-                    setStatus("Stock refresh failed.")
+                        persistStockSnapshots(stockSnapshots + updates)
+                        persistStockHoldings(
+                            stockHoldings.map { existing ->
+                                if (existing.id == holding.id) {
+                                    existing.copy(companyName = snapshot.name.ifBlank { existing.companyName })
+                                } else {
+                                    existing
+                                }
+                            }
+                        )
+                        refreshStockCollections(code)
+                        setStatus("Refreshed ${snapshot.displaySymbol}.")
+                    }.onFailure { exc ->
+                        errorDialogMessage = exc.message ?: "Could not refresh stock data."
+                        setStatus("Stock refresh failed.")
+                    }
+                } finally {
+                    if (stockRefetchingCode == code) {
+                        stockRefetchingCode = null
+                    }
                 }
             }
             return

@@ -1,5 +1,6 @@
 package com.example.saucetracker.stock
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -155,6 +156,8 @@ class StockRepository {
         val latestPoint: StockHistoricalPoint?,
         val currency: String? = null,
         val intraday5mPoints: List<StockHistoricalPoint> = emptyList(),
+        val fundPriceDate: LocalDate? = null,
+        val fundSnapshot: StockSnapshot? = null,
     )
 
     private data class YahooChartSnapshot(
@@ -322,27 +325,53 @@ class StockRepository {
     suspend fun fetchQuickQuote(rawSymbol: String): StockQuickQuote? = withContext(Dispatchers.IO) {
         val normalized = normalizeSymbol(rawSymbol)
         if (looksLikeIsin(normalized)) {
-            val snap = runCatching { avanzaFundClient.fetchFundSnapshotByIsin(normalized) }.getOrNull()
+            val snap = runCatching { fetchDirectFundSnapshotByIsin(normalized) }.getOrNull()
+                ?: try {
+                    fetchSnapshot(normalized).getOrNull()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
                 ?: return@withContext null
+            val navDate = snap.fundNavDate()
+            val nowEpoch = snap.lastUpdateEpochSec ?: (System.currentTimeMillis() / 1000L)
+            val normalizedSnap = snap.copy(symbol = normalized, lastUpdateEpochSec = nowEpoch)
             return@withContext StockQuickQuote(
                 symbol = normalized,
-                price = snap.price,
-                changePercent = snap.changePercent,
-                lastUpdateEpochSec = System.currentTimeMillis() / 1000L,
-                latestPoint = snap.history.lastOrNull(),
-                currency = snap.currency,
+                price = normalizedSnap.price,
+                changePercent = normalizedSnap.changePercent,
+                lastUpdateEpochSec = nowEpoch,
+                latestPoint = navDate?.let { StockHistoricalPoint(date = it, close = normalizedSnap.price) }
+                    ?: normalizedSnap.history.lastOrNull(),
+                currency = normalizedSnap.currency,
+                fundPriceDate = navDate,
+                fundSnapshot = normalizedSnap,
             )
         }
         if (looksLikeYahooFundTicker(normalized)) {
             val snap = runCatching { fetchDirectFundSnapshotByYahooTicker(normalized) }.getOrNull()
+                ?: try {
+                    fetchSnapshot(normalized).getOrNull()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
                 ?: return@withContext null
+            val navDate = snap.fundNavDate()
+            val nowEpoch = snap.lastUpdateEpochSec ?: (System.currentTimeMillis() / 1000L)
+            val normalizedSnap = snap.copy(symbol = normalized, lastUpdateEpochSec = nowEpoch)
             return@withContext StockQuickQuote(
                 symbol = normalized,
-                price = snap.price,
-                changePercent = snap.changePercent,
-                lastUpdateEpochSec = System.currentTimeMillis() / 1000L,
-                latestPoint = snap.history.lastOrNull(),
-                currency = snap.currency,
+                price = normalizedSnap.price,
+                changePercent = normalizedSnap.changePercent,
+                lastUpdateEpochSec = nowEpoch,
+                latestPoint = navDate?.let { StockHistoricalPoint(date = it, close = normalizedSnap.price) }
+                    ?: normalizedSnap.history.lastOrNull(),
+                currency = normalizedSnap.currency,
+                fundPriceDate = navDate,
+                fundSnapshot = normalizedSnap,
             )
         }
         val yahooTicker = yahooSymbolForCandidate(normalized)
@@ -391,7 +420,7 @@ class StockRepository {
             looksLikeYahooFundTicker(rawSymbol) -> runCatching { fetchDirectFundSnapshotByYahooTicker(rawSymbol) }.getOrNull()
             else -> null
         }
-        if (directFundSnapshot != null && directFundSnapshot.history.isNotEmpty()) {
+        if (directFundSnapshot != null && directFundSnapshot.history.size >= 2) {
             return@withContext Result.success(directFundSnapshot)
         }
         val candidates = resolveSnapshotCandidates(rawSymbol)
@@ -622,10 +651,12 @@ class StockRepository {
         val resolved = buildList {
             add("$cleaned.EUFUND")
             addAll(
-                fetchOpenFigiLookupResults(cleaned).map { it.symbol }
+                runCatching { fetchOpenFigiLookupResults(cleaned) }
+                    .getOrDefault(emptyList())
+                    .map { it.symbol }
             )
             addAll(
-                search(cleaned)
+                runCatching { search(cleaned).getOrDefault(emptyList()) }
                     .getOrDefault(emptyList())
                     .map { it.symbol }
             )
@@ -698,7 +729,14 @@ class StockRepository {
 
     private fun fetchDirectFundSnapshotByIsin(rawIsin: String): StockSnapshot? {
         val avanzaSnapshot = runCatching { avanzaFundClient.fetchFundSnapshotByIsin(rawIsin) }.getOrNull()
-        if (avanzaSnapshot != null && avanzaSnapshot.history.isNotEmpty()) {
+        val today = LocalDate.now()
+        val avanzaNavDate = avanzaSnapshot?.fundNavDate(today)
+        val avanzaCompleteAndCurrent = avanzaSnapshot != null &&
+            avanzaSnapshot.history.size >= 2 &&
+            avanzaSnapshot.changePercent != null &&
+            avanzaNavDate != null &&
+            !avanzaNavDate.isBefore(today)
+        if (avanzaCompleteAndCurrent) {
             return avanzaSnapshot
         }
         val lfSnapshot = runCatching { fetchLfFundSnapshotByIsin(rawIsin) }.getOrNull()
@@ -727,12 +765,47 @@ class StockRepository {
     ): StockSnapshot? {
         if (primary == null) return fallback
         if (fallback == null) return primary
-        val mergedHistory = when {
-            primary.history.size >= fallback.history.size && primary.history.isNotEmpty() -> primary.history
-            fallback.history.isNotEmpty() -> fallback.history
-            else -> primary.history
+        val primaryDate = primary.fundNavDate()
+        val fallbackDate = fallback.fundNavDate()
+        val fallbackFresher = fallbackDate != null &&
+            fallback.price.isFinite() &&
+            fallback.price > 0.0 &&
+            (primaryDate == null || fallbackDate.isAfter(primaryDate))
+        val preferred = if (fallbackFresher) fallback else primary
+        val secondary = if (fallbackFresher) primary else fallback
+        val preferredDate = if (fallbackFresher) fallbackDate else primaryDate
+        val secondaryDate = if (fallbackFresher) primaryDate else fallbackDate
+        val sameCurrency = preferred.currency == null ||
+            secondary.currency == null ||
+            preferred.currency.equals(secondary.currency, ignoreCase = true)
+        val mergedHistory = if (sameCurrency) {
+            mergeFundHistoryByDate(
+                base = secondary.history,
+                overlay = preferred.history,
+            )
+        } else {
+            preferred.history.ifEmpty { secondary.history }
         }
-        return primary.copy(
+        val derivedFromHistory = if (
+            sameCurrency &&
+            preferredDate != null &&
+            mergedHistory.lastOrNull()?.date == preferredDate
+        ) {
+            historyChangePercent(mergedHistory)
+        } else {
+            null
+        }
+        val secondaryChangeIfCompatible = if (sameCurrency && preferredDate == secondaryDate) {
+            secondary.changePercent
+        } else {
+            null
+        }
+        val resolvedChangePercent = preferred.changePercent
+            ?: derivedFromHistory
+            ?: secondaryChangeIfCompatible
+        return preferred.copy(
+            symbol = primary.symbol,
+            displaySymbol = primary.displaySymbol.ifBlank { fallback.displaySymbol },
             name = primary.name.ifBlank { fallback.name },
             logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() }
                 ?: fallback.logoUrl?.takeIf { it.isNotBlank() }
@@ -741,22 +814,35 @@ class StockRepository {
                     manager = primary.industry ?: fallback.industry,
                     symbol = primary.symbol,
                 ),
-            price = primary.price.takeIf { it.isFinite() && it > 0.0 } ?: fallback.price,
-            changePercent = primary.changePercent ?: fallback.changePercent,
+            price = preferred.price.takeIf { it.isFinite() && it > 0.0 } ?: secondary.price,
+            changePercent = resolvedChangePercent,
+            lastUpdateEpochSec = listOfNotNull(preferred.lastUpdateEpochSec, secondary.lastUpdateEpochSec).maxOrNull(),
             sector = primary.sector ?: fallback.sector,
             industry = primary.industry ?: fallback.industry,
             country = primary.country ?: fallback.country,
             exchange = primary.exchange ?: fallback.exchange,
-            currency = primary.currency ?: fallback.currency,
-            earningsDate = primary.earningsDate ?: fallback.earningsDate,
+            currency = preferred.currency ?: secondary.currency,
+            earningsDate = preferredDate ?: secondaryDate,
             history = mergedHistory,
         )
+    }
+
+    private fun mergeFundHistoryByDate(
+        base: List<StockHistoricalPoint>,
+        overlay: List<StockHistoricalPoint>,
+    ): List<StockHistoricalPoint> {
+        if (base.isEmpty()) return overlay
+        if (overlay.isEmpty()) return base
+        val byDate = linkedMapOf<LocalDate, StockHistoricalPoint>()
+        base.forEach { byDate[it.date] = it }
+        overlay.forEach { byDate[it.date] = it }
+        return byDate.values.sortedBy(StockHistoricalPoint::date)
     }
 
     private fun fetchLfFundSnapshotByIsin(rawIsin: String): StockSnapshot? {
         val isin = rawIsin.trim().uppercase(Locale.US)
         if (!looksLikeIsin(isin)) return null
-        val (history, seriesCurrency) = runCatching { fetchLfFundHistoryWithCurrency(isin) }
+        val (rawHistory, seriesCurrency) = runCatching { fetchLfFundHistoryWithCurrency(isin) }
             .getOrDefault(emptyList<StockHistoricalPoint>() to null)
         val html = runCatching { getText("https://lf.fondlista.se/sv/1/details/$isin") }.getOrDefault("")
         val lines = if (html.isNotBlank()) htmlToPlainLines(html) else emptyList()
@@ -768,22 +854,29 @@ class StockRepository {
                     !it.equals("Tillbaka till fondlistan", ignoreCase = true) &&
                     !it.equals("Fondlistan", ignoreCase = true)
             }
-            ?: if (history.isNotEmpty()) isin else return null
+            ?: if (rawHistory.isNotEmpty()) isin else return null
         val price = lines.valueAfterLabel("Kurs")
             ?.toLocalizedDouble()
-            ?: history.lastOrNull()?.close
+            ?: rawHistory.lastOrNull()?.close
             ?: return null
         val currency = lines.valueAfterLabel("Basvaluta")
             ?.trim()
             ?.uppercase(Locale.US)
             ?.ifBlank { null }
             ?: seriesCurrency
-            ?: historyCurrencyFromLfHistory(history)
+            ?: historyCurrencyFromLfHistory(rawHistory)
             ?: "SEK"
         val fundType = lines.valueAfterLabel("Fondtyp")
         val managerValue = lines.valueAfterLabel("Förvaltare")
         val asOfDate = lines.valueAfterLabel("Datum")?.toLocalDateCompat()
-            ?: history.lastOrNull()?.date
+            ?: rawHistory.lastOrNull()?.date
+        val history = AvanzaFundClient.reconcileFundNavHistory(
+            history = rawHistory,
+            navDate = asOfDate,
+            resolvedPrice = price,
+            changePercent = null,
+            scaledByLatestNav = false,
+        )
         return StockSnapshot(
             symbol = isin,
             displaySymbol = isin,
@@ -800,7 +893,7 @@ class StockRepository {
             pegRatio = null,
             psRatio = null,
             analystTargetOneYear = null,
-            lastUpdateEpochSec = null,
+            lastUpdateEpochSec = System.currentTimeMillis() / 1000L,
             sector = fundType?.trim(),
             industry = managerValue?.trim(),
             country = "Sweden",
@@ -808,7 +901,7 @@ class StockRepository {
             currency = currency,
             dividendPerShare = null,
             exDividendDate = null,
-            earningsDate = asOfDate,
+            earningsDate = asOfDate ?: history.lastOrNull()?.date,
             history = history,
             dividendHistory = emptyList(),
         )

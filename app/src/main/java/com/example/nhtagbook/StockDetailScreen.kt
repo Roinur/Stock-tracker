@@ -120,6 +120,7 @@ internal fun StockHoldingDetailScreen(
     onSetRating: (Int, Int) -> Unit,
     onResetRating: (Int) -> Unit,
     onRefetch: (Int) -> Unit,
+    onPullRefresh: (Int) -> Unit = onRefetch,
     onUpdateStockTicker: ((Int, String) -> Unit)? = null,
     onSaveCashHolding: ((Int, String, String, String, String, Double, Double, CashInterestCadence, Boolean, LocalDate) -> String?)? = null,
     onSaveStockTransaction: ((Int, Int?, StockTransactionDraft) -> String?)? = null,
@@ -151,20 +152,7 @@ internal fun StockHoldingDetailScreen(
         }
     }
 
-    var localPullActive by remember(detail.code) { mutableStateOf(false) }
-    var lastFetchedAtAtPull by remember(detail.code) { mutableStateOf(detail.fetchedAt) }
-    LaunchedEffect(localPullActive, isRefreshing, detail.fetchedAt) {
-        if (localPullActive) {
-            if (detail.fetchedAt != lastFetchedAtAtPull) {
-                delay(200)
-                localPullActive = false
-            } else if (!isRefreshing) {
-                delay(1800)
-                localPullActive = false
-            }
-        }
-    }
-    val showPullIndicator = !isCash && (localPullActive || isRefreshing)
+    val showPullIndicator = !isCash && isRefreshing
 
     val scrollBody: @Composable () -> Unit = {
         Column(
@@ -224,9 +212,7 @@ internal fun StockHoldingDetailScreen(
             isRefreshing = showPullIndicator,
             onRefresh = {
                 if (!incognitoModeEnabled) {
-                    lastFetchedAtAtPull = detail.fetchedAt
-                    localPullActive = true
-                    onRefetch(detail.code)
+                    onPullRefresh(detail.code)
                 }
             },
             modifier = modifier.fillMaxSize()

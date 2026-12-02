@@ -9,7 +9,9 @@ import com.example.saucetracker.stock.StockHolding
 import com.example.saucetracker.stock.StockLocalStore
 import com.example.saucetracker.stock.StockPortfolioValuationEngine
 import com.example.saucetracker.stock.StockRepository
+import com.example.saucetracker.stock.fundNavDate
 import com.example.saucetracker.stock.isCashSymbol
+import com.example.saucetracker.stock.resolveFundVisibleDate
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -60,6 +62,7 @@ internal class StockWidgetData(private val context: Context) {
     private val local = StockLocalStore(context)
     private val holdings = local.loadHoldings().filterNot { isCashSymbol(it.symbol) }
     private val snapshots = local.loadSnapshotCache()
+    private val fundObservations = local.loadFundNavObservations()
     private val quotes = loadWidgetQuotes(context)
     private val settings = stockWidgetSettings(context)
     private val converter = StockCurrencyConverter(
@@ -86,30 +89,45 @@ internal class StockWidgetData(private val context: Context) {
             .maxByOrNull { it.value }?.key
     }
 
-    private fun regularQuote(holding: StockHolding): WidgetRegularQuote? {
+    private fun regularQuote(holding: StockHolding, referenceDate: LocalDate = LocalDate.now()): WidgetRegularQuote? {
         val symbol = StockRepository.normalizeSymbol(holding.symbol)
         val snapshot = snapshots[symbol]
-        val background = quotes[symbol]?.regular
         val fund = widgetFund(holding)
-        val snapshotDate = if (fund) snapshot?.history?.lastOrNull()?.date else null
+        val obs = if (fund) fundObservations[symbol] else null
+        val snapshotDate = if (fund) snapshot?.fundNavDate(referenceDate) else null
+        val snapshotVisibleDate = if (fund) {
+            resolveFundVisibleDate(obs?.priceDate, obs?.visibleDate, snapshotDate, referenceDate)
+        } else {
+            null
+        }
         val stored = snapshot?.let {
-            WidgetRegularQuote(it.price, it.changePercent, it.currency, it.lastUpdateEpochSec, snapshotDate)
+            WidgetRegularQuote(it.price, it.changePercent, it.currency, it.lastUpdateEpochSec, snapshotDate, snapshotVisibleDate)
+        }
+        val background = quotes[symbol]?.regular?.let { bg ->
+            if (!fund) {
+                bg
+            } else {
+                val resolvedVisible = bg.fundVisibleDate
+                    ?: resolveFundVisibleDate(obs?.priceDate, obs?.visibleDate, bg.fundPriceDate, referenceDate)
+                bg.copy(fundVisibleDate = resolvedVisible)
+            }
         }
         return newestWidgetQuote(stored, background, fund)
     }
 
     fun todaySummary(time: ZonedDateTime): WidgetDayTotals {
+        val today = time.toLocalDate()
         val inputs = positions.map { holding ->
             val name = collection(holding)
             val fund = StockWidgetPage.FUNDS.accepts(name, widgetFund(holding), holding.shares)
             val portfolio = !fund && StockWidgetPage.PORTFOLIO.accepts(name, false, holding.shares)
-            val quote = regularQuote(holding)?.let {
+            val quote = regularQuote(holding, today)?.let {
                 if (widgetFund(holding) && it.fundPriceDate == null) null
                 else it.copy(currency = it.currency ?: sourceCurrency(holding))
             }
             WidgetDayPosition(holding.shares, portfolio, fund, quote)
         }
-        return widgetDayTotals(inputs, summaryCurrency, converter, time.toLocalDate(), time.zone)
+        return widgetDayTotals(inputs, summaryCurrency, converter, today, time.zone)
     }
 
     fun sessionSummary(): Pair<WidgetSessionTotal?, Int> {
@@ -168,9 +186,14 @@ internal fun loadWidgetQuotes(context: Context): Map<String, WidgetQuotes> {
         root.keys().forEach { symbol ->
             val item = root.optJSONObject(symbol) ?: return@forEach
             val regular = item.optJSONObject("regular")?.let {
-                WidgetRegularQuote(it.optDouble("price"), it.optDouble("percent").takeIf(Double::isFinite),
-                    it.optString("currency").ifBlank { null }, it.optLong("time").takeIf { time -> time > 0 },
-                    runCatching { LocalDate.parse(it.optString("fundPriceDate")) }.getOrNull())
+                WidgetRegularQuote(
+                    price = it.optDouble("price"),
+                    percent = it.optDouble("percent").takeIf(Double::isFinite),
+                    currency = it.optString("currency").ifBlank { null },
+                    time = it.optLong("time").takeIf { time -> time > 0 },
+                    fundPriceDate = runCatching { LocalDate.parse(it.optString("fundPriceDate")) }.getOrNull(),
+                    fundVisibleDate = runCatching { LocalDate.parse(it.optString("fundVisibleDate")) }.getOrNull(),
+                )
             }
             val session = item.optJSONObject("session")?.let {
                 WidgetSessionQuote(it.optDouble("change"), it.optString("currency").ifBlank { null },
@@ -193,6 +216,7 @@ internal fun saveWidgetQuotes(context: Context, quotes: Map<String, WidgetQuotes
                     put("currency", item.currency)
                     put("time", item.time)
                     put("fundPriceDate", item.fundPriceDate?.toString())
+                    put("fundVisibleDate", item.fundVisibleDate?.toString())
                 })
             }
             quote.session?.let { item ->

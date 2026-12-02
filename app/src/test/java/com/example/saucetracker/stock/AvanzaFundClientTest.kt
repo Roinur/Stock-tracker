@@ -120,4 +120,100 @@ class AvanzaFundClientTest {
         assertEquals(600.0, history[2].close, 0.001)
         assertEquals(LocalDate.of(2026, 11, 25), history[2].date)
     }
+
+    @Test
+    fun reconcileFundNavHistory_appendsNewerNavDateAndRescalesLaggingGuideChart() {
+        val lagging = listOf(
+            StockHistoricalPoint(LocalDate.of(2026, 11, 24), 505.0),
+            StockHistoricalPoint(LocalDate.of(2026, 11, 25), 606.0),
+        )
+        val reconciled = AvanzaFundClient.reconcileFundNavHistory(
+            history = lagging,
+            navDate = LocalDate.of(2026, 11, 26),
+            resolvedPrice = 606.0,
+            changePercent = 1.0,
+            scaledByLatestNav = true,
+        )
+        assertEquals(3, reconciled.size)
+        assertEquals(LocalDate.of(2026, 11, 25), reconciled[1].date)
+        assertEquals(600.0, reconciled[1].close, 0.001)
+        assertEquals(LocalDate.of(2026, 11, 26), reconciled[2].date)
+        assertEquals(606.0, reconciled[2].close, 0.001)
+
+        // Empty history stays empty so snapshot fallback can recover real history.
+        assertEquals(
+            emptyList<StockHistoricalPoint>(),
+            AvanzaFundClient.reconcileFundNavHistory(
+                history = emptyList(),
+                navDate = LocalDate.of(2026, 11, 26),
+                resolvedPrice = 606.0,
+                changePercent = null,
+                scaledByLatestNav = true,
+            ),
+        )
+
+        // Scaled lagging chart without developmentOneDay must not append a duplicate price (false 0%).
+        val noDup = AvanzaFundClient.reconcileFundNavHistory(
+            history = lagging,
+            navDate = LocalDate.of(2026, 11, 26),
+            resolvedPrice = 606.0,
+            changePercent = null,
+            scaledByLatestNav = true,
+        )
+        assertEquals(2, noDup.size)
+        assertEquals(LocalDate.of(2026, 11, 25), noDup.last().date)
+    }
+
+    @Test
+    fun mergeFundSnapshots_prefersFresherFallbackNavWhileKeepingFullHistory() {
+        val repo = StockRepository()
+        val olderAvanza = StockSnapshot(
+            symbol = "SE0005188836",
+            displaySymbol = "SE0005188836",
+            name = "Länsförsäkringar Global Index",
+            logoUrl = "https://example.com/lf.png",
+            price = 600.0,
+            changePercent = 0.5,
+            trailingPeRatio = null,
+            forwardPeRatio = null,
+            psRatio = null,
+            analystTargetOneYear = null,
+            lastUpdateEpochSec = 100L,
+            sector = "Aktiefond",
+            industry = "Länsförsäkringar",
+            country = "Sweden",
+            exchange = "Fund",
+            currency = "SEK",
+            dividendPerShare = null,
+            exDividendDate = null,
+            earningsDate = LocalDate.of(2026, 12, 1),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 11, 28), 590.0),
+                StockHistoricalPoint(LocalDate.of(2026, 12, 1), 600.0),
+            ),
+            dividendHistory = emptyList(),
+        )
+        val fresherLfWithoutChange = olderAvanza.copy(
+            price = 606.0,
+            changePercent = null,
+            lastUpdateEpochSec = 200L,
+            earningsDate = LocalDate.of(2026, 12, 2),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 2), 606.0),
+            ),
+        )
+        val merged = repo.mergeFundSnapshots(primary = olderAvanza, fallback = fresherLfWithoutChange)!!
+        assertEquals(606.0, merged.price, 0.001)
+        // Derived from merged history (600 -> 606 = +1.0%), NOT borrowed from Avanza's Tuesday 0.5%!
+        assertEquals(1.0, merged.changePercent!!, 0.001)
+        assertEquals(LocalDate.of(2026, 12, 2), merged.earningsDate)
+        assertEquals(3, merged.history.size)
+        assertEquals(LocalDate.of(2026, 11, 28), merged.history.first().date)
+        assertEquals(LocalDate.of(2026, 12, 2), merged.history.last().date)
+
+        // When no prior close exists for the newer NAV date, changePercent stays null rather than borrowing older date's %
+        val noHistoryAvanza = olderAvanza.copy(history = emptyList())
+        val mergedUnknown = repo.mergeFundSnapshots(primary = noHistoryAvanza, fallback = fresherLfWithoutChange)!!
+        assertNull(mergedUnknown.changePercent)
+    }
 }

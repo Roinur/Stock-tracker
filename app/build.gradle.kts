@@ -39,7 +39,7 @@ android {
         applicationId = "com.roinur.stocktracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
+        versionCode = 12
         versionName = "1.0"
         ndk {
             abiFilters += listOf("arm64-v8a")

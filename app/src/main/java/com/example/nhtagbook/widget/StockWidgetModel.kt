@@ -51,6 +51,7 @@ internal data class WidgetSessionQuote(
 internal data class WidgetRegularQuote(
     val price: Double, val percent: Double?, val currency: String?, val time: Long?,
     val fundPriceDate: LocalDate? = null,
+    val fundVisibleDate: LocalDate? = null,
 ) {
     fun changePerUnit(): Double? {
         val pct = percent?.takeIf { it.isFinite() && it > -100 } ?: return null
@@ -68,6 +69,20 @@ internal fun newestWidgetQuote(
         val currentDate = current.fundPriceDate
         val incomingDate = incoming.fundPriceDate
         return if (incomingDate != null && (currentDate == null || incomingDate > currentDate)) incoming else current
+    }
+    if (fund) {
+        val sharedVisibleDate = listOfNotNull(current.fundVisibleDate, incoming.fundVisibleDate).minOrNull()
+        val chosen = when {
+            incoming.percent != null && current.percent == null -> incoming
+            current.percent != null && incoming.percent == null -> current
+            (incoming.time ?: 0L) >= (current.time ?: 0L) -> incoming
+            else -> current
+        }
+        return if (sharedVisibleDate != null && chosen.fundVisibleDate != sharedVisibleDate) {
+            chosen.copy(fundVisibleDate = sharedVisibleDate)
+        } else {
+            chosen
+        }
     }
     return if ((incoming.time ?: 0L) >= (current.time ?: 0L)) incoming else current
 }
@@ -90,7 +105,9 @@ internal fun widgetDayTotals(
 ): WidgetDayTotals {
     val changes = if (currency == null) emptyList() else positions.mapNotNull { position ->
         val quote = position.quote ?: return@mapNotNull null
-        val quoteDate = quote.fundPriceDate ?: quote.time?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
+        val quoteDate = quote.fundVisibleDate
+            ?: quote.fundPriceDate
+            ?: quote.time?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
         val source = quote.currency ?: return@mapNotNull null
         if (quoteDate != date || position.shares <= 0) return@mapNotNull null
         val change = (quote.changePerUnit() ?: return@mapNotNull null) * position.shares

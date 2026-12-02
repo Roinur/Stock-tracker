@@ -520,7 +520,66 @@ class StockLocalStore(context: Context) {
         prefs.edit().putString(KEY_MARKET_INDICES_CACHE, arr.toString()).apply()
     }
 
+    internal fun loadFundNavObservations(): Map<String, FundNavObservation> {
+        val raw = prefs.getString(KEY_FUND_NAV_OBSERVATIONS, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val obj = root.optJSONObject(key) ?: continue
+                    val priceDate = obj.optDateOrNull("priceDate") ?: continue
+                    val visibleDate = obj.optDateOrNull("visibleDate") ?: priceDate
+                    put(StockRepository.normalizeSymbol(key), FundNavObservation(priceDate, visibleDate))
+                }
+            }
+        }.getOrElse { emptyMap() }
+    }
+
+    internal fun recordFundNavObservations(
+        incomingDates: Map<String, LocalDate>,
+        observedToday: LocalDate = LocalDate.now(),
+    ): Map<String, FundNavObservation> = synchronized(fundNavObservationLock) {
+        val current = loadFundNavObservations().toMutableMap()
+        if (incomingDates.isEmpty()) return@synchronized current
+        var changed = false
+        incomingDates.forEach { (rawSymbol, incomingPriceDate) ->
+            val symbol = StockRepository.normalizeSymbol(rawSymbol)
+            val existing = current[symbol]
+            if (existing != null && incomingPriceDate.isBefore(existing.priceDate)) {
+                return@forEach
+            }
+            val visibleDate = resolveFundVisibleDate(
+                previousPriceDate = existing?.priceDate,
+                previousVisibleDate = existing?.visibleDate,
+                incomingPriceDate = incomingPriceDate,
+                observedToday = observedToday,
+            ) ?: incomingPriceDate
+            val updated = FundNavObservation(priceDate = incomingPriceDate, visibleDate = visibleDate)
+            if (updated != existing) {
+                current[symbol] = updated
+                changed = true
+            }
+        }
+        if (changed) {
+            val root = JSONObject()
+            current.forEach { (symbol, obs) ->
+                root.put(
+                    symbol,
+                    JSONObject()
+                        .put("priceDate", obs.priceDate.toString())
+                        .put("visibleDate", obs.visibleDate.toString())
+                )
+            }
+            prefs.edit().putString(KEY_FUND_NAV_OBSERVATIONS, root.toString()).apply()
+        }
+        current
+    }
+
     companion object {
+        private val fundNavObservationLock = Any()
         private const val PREFS_NAME = "stock_tracker_backend"
         private const val KEY_HOLDINGS = "holdings"
         private const val KEY_NEXT_HOLDING_ID = "next_holding_id"
@@ -533,6 +592,7 @@ class StockLocalStore(context: Context) {
         private const val KEY_HISTORICAL_EXCHANGE_RATES = "historical_exchange_rates_cache"
         private const val KEY_MARKET_INDICES_CACHE = "market_indices_cache"
         private const val KEY_MARKET_INDICES_SELECTED = "market_indices_selected_symbols"
+        private const val KEY_FUND_NAV_OBSERVATIONS = "fund_nav_observations"
     }
 }
 

@@ -1,5 +1,6 @@
 package com.example.saucetracker.stock
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 
 data class StockHistoricalPoint(
@@ -46,6 +47,47 @@ data class StockSnapshot(
     val dividendHistory: List<StockDividendEvent>,
     val earningsHistory: List<StockEarningsEvent> = emptyList(),
 )
+
+internal data class FundNavObservation(
+    val priceDate: LocalDate,
+    val visibleDate: LocalDate,
+)
+
+internal fun previousBusinessDay(date: LocalDate): LocalDate = when (date.dayOfWeek) {
+    DayOfWeek.MONDAY -> date.minusDays(3)
+    DayOfWeek.SUNDAY -> date.minusDays(2)
+    else -> date.minusDays(1)
+}
+
+internal fun resolveFundVisibleDate(
+    previousPriceDate: LocalDate?,
+    previousVisibleDate: LocalDate?,
+    incomingPriceDate: LocalDate?,
+    observedToday: LocalDate,
+): LocalDate? {
+    if (incomingPriceDate == null) return null
+    if (!incomingPriceDate.isBefore(observedToday)) return incomingPriceDate
+    if (previousPriceDate == incomingPriceDate && previousVisibleDate != null) {
+        return previousVisibleDate
+    }
+    if (observedToday.dayOfWeek != DayOfWeek.SATURDAY &&
+        observedToday.dayOfWeek != DayOfWeek.SUNDAY &&
+        incomingPriceDate == previousBusinessDay(observedToday)
+    ) {
+        return observedToday
+    }
+    return incomingPriceDate
+}
+
+internal fun StockSnapshot.fundNavDate(referenceDate: LocalDate = LocalDate.now()): LocalDate? {
+    val historyDate = history.lastOrNull()?.date
+    val declaredDate = earningsDate?.takeIf { !it.isAfter(referenceDate.plusDays(1)) }
+    return when {
+        declaredDate != null && historyDate != null ->
+            if (declaredDate.isAfter(historyDate)) declaredDate else historyDate
+        else -> declaredDate ?: historyDate
+    }
+}
 
 data class StockSearchResult(
     val symbol: String,

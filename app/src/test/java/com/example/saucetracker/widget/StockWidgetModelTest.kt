@@ -1,6 +1,8 @@
 package com.example.saucetracker.widget
 
 import com.example.saucetracker.stock.StockCurrencyConverter
+import com.example.saucetracker.stock.previousBusinessDay
+import com.example.saucetracker.stock.resolveFundVisibleDate
 import com.example.saucetracker.StockDisplayCurrency
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,5 +97,67 @@ class StockWidgetModelTest {
         assertEquals(current, newestWidgetQuote(current, older.copy(fundPriceDate = null), fund = true))
         val newer = current.copy(price = 160.0, time = 50L, fundPriceDate = date.plusDays(1))
         assertEquals(newer, newestWidgetQuote(current, newer, fund = true))
+    }
+
+    @Test fun fundVisibleDateShowsNavOnDayItBecomesVisibleAndDoesNotCarryOver() {
+        val tue = LocalDate.of(2026, 12, 1)
+        val wed = LocalDate.of(2026, 12, 2)
+        val thu = LocalDate.of(2026, 12, 3)
+
+        // T-1 NAV transitioning from Mon (Nov 30) -> Tue (Dec 1) on Wednesday becomes visible on Wednesday.
+        assertEquals(wed, resolveFundVisibleDate(LocalDate.of(2026, 11, 30), tue, tue, wed))
+        // Still seeing Tue NAV on Thursday must keep Wednesday as visible date (no repeat).
+        assertEquals(wed, resolveFundVisibleDate(tue, wed, tue, thu))
+        // Missed poll (phone offline Wednesday): seeing Tue NAV for first time on Thursday must NOT claim Thursday!
+        assertEquals(tue, resolveFundVisibleDate(LocalDate.of(2026, 11, 30), tue, tue, thu))
+        // Undated incoming quote must return null and never borrow an earlier visible date.
+        assertNull(resolveFundVisibleDate(tue, wed, null, wed))
+        // First-time weekday observation of previous business day NAV (Tue on Wed, Fri on Mon) is visible today.
+        assertEquals(wed, resolveFundVisibleDate(null, null, tue, wed))
+        val mon = LocalDate.of(2026, 11, 30)
+        val fri = LocalDate.of(2026, 11, 27)
+        assertEquals(fri, previousBusinessDay(mon))
+        assertEquals(mon, resolveFundVisibleDate(null, null, fri, mon))
+        // Weekend observation of Friday NAV does not falsely show on Saturday even after a transition.
+        val sat = LocalDate.of(2026, 11, 28)
+        assertEquals(fri, resolveFundVisibleDate(LocalDate.of(2026, 11, 26), fri, fri, sat))
+        // Same-day Swedish fund NAV is visible immediately today, and does not repeat tomorrow.
+        assertEquals(wed, resolveFundVisibleDate(tue, wed, wed, wed))
+        assertEquals(wed, resolveFundVisibleDate(wed, wed, wed, thu))
+    }
+
+    @Test fun todayTotalsIncludeLaggingFundWhenVisibleTodayAndPreferDatedPercent() {
+        val zone = ZoneId.of("Europe/Stockholm")
+        val wed = LocalDate.of(2026, 12, 2)
+        val tue = LocalDate.of(2026, 12, 1)
+        val time = wed.atTime(15, 30).atZone(zone).toEpochSecond()
+        val visibleTodayFund = WidgetDayPosition(
+            shares = 10.0,
+            portfolio = false,
+            fund = true,
+            quote = WidgetRegularQuote(102.0, 2.0, "SEK", time, fundPriceDate = tue, fundVisibleDate = wed),
+        )
+        val visibleYesterdayFund = WidgetDayPosition(
+            shares = 10.0,
+            portfolio = false,
+            fund = true,
+            quote = WidgetRegularQuote(105.0, 5.0, "SEK", time, fundPriceDate = tue, fundVisibleDate = tue),
+        )
+        val totals = widgetDayTotals(
+            listOf(visibleTodayFund, visibleYesterdayFund),
+            "SEK",
+            StockCurrencyConverter(emptyMap()),
+            wed,
+            zone,
+        )
+        assertEquals(20.0, totals.funds!!, 1e-8)
+        assertEquals(20.0, totals.savings!!, 1e-8)
+        assertEquals(1, totals.covered)
+
+        val missingPct = WidgetRegularQuote(102.0, null, "SEK", 200L, fundPriceDate = tue, fundVisibleDate = wed)
+        val withPct = WidgetRegularQuote(102.0, 2.0, "SEK", 100L, fundPriceDate = tue, fundVisibleDate = tue)
+        val merged = newestWidgetQuote(withPct, missingPct, fund = true)!!
+        assertEquals(2.0, merged.percent!!, 1e-8)
+        assertEquals(tue, merged.fundVisibleDate)
     }
 }

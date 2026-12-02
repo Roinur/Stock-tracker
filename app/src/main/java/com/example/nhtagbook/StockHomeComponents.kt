@@ -65,8 +65,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.yield
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -321,17 +323,32 @@ internal fun StockPullToRefreshBox(
     content: @Composable () -> Unit,
 ) {
     val pullRefreshState = rememberPullToRefreshState()
+    val currentOnRefresh by rememberUpdatedState(onRefresh)
+    val currentIsRefreshing by rememberUpdatedState(isRefreshing)
+    var programmaticStart by remember { mutableStateOf(false) }
     LaunchedEffect(pullRefreshState.isRefreshing) {
         if (pullRefreshState.isRefreshing) {
-            onRefresh()
+            if (programmaticStart) {
+                programmaticStart = false
+                return@LaunchedEffect
+            }
+            if (!currentIsRefreshing) {
+                currentOnRefresh()
+                yield()
+                if (!currentIsRefreshing && pullRefreshState.isRefreshing) {
+                    pullRefreshState.endRefresh()
+                }
+            }
         }
     }
     LaunchedEffect(isRefreshing) {
         if (isRefreshing) {
             if (!pullRefreshState.isRefreshing) {
+                programmaticStart = true
                 pullRefreshState.startRefresh()
             }
         } else {
+            programmaticStart = false
             if (pullRefreshState.isRefreshing) {
                 pullRefreshState.endRefresh()
             }

@@ -52,15 +52,27 @@ class AvanzaFundClient(
                 ?: continue
             val seedNav = metadata.nav?.takeIf { it.isFinite() && it > 0.0 }
                 ?: hit.lastPrice?.takeIf { it.isFinite() && it > 0.0 }
-            val history = fetchFundHistory(hit.orderBookId, latestNav = seedNav)
+            val (rawHistory, scaledByLatestNav) = fetchFundHistory(hit.orderBookId, latestNav = seedNav)
             val resolvedPrice = seedNav
-                ?: history.lastOrNull()?.close?.takeIf { it.isFinite() && it > 0.0 }
+                ?: rawHistory.lastOrNull()?.close?.takeIf { it.isFinite() && it > 0.0 }
                 ?: continue
+            val history = reconcileFundNavHistory(
+                history = rawHistory,
+                navDate = metadata.navDate,
+                resolvedPrice = resolvedPrice,
+                changePercent = metadata.changePercent,
+                scaledByLatestNav = scaledByLatestNav,
+            )
             val resolvedCurrency = metadata.currency
                 ?: hit.currency
                 ?: StockPortfolioValuationEngine.inferCurrency(isin, null)
                 ?: "SEK"
-            val resolvedChangePercent = metadata.changePercent ?: computeHistoryChangePercent(history)
+            val resolvedChangePercent = metadata.changePercent
+                ?: if (metadata.navDate == null || history.lastOrNull()?.date == metadata.navDate) {
+                    computeHistoryChangePercent(history)
+                } else {
+                    null
+                }
 
             val resolvedName = metadata.name.ifBlank { hit.title.ifBlank { isin } }
             val resolvedManager = metadata.adminCompanyName?.trim()?.ifBlank { null }
@@ -80,7 +92,7 @@ class AvanzaFundClient(
                 pegRatio = null,
                 psRatio = null,
                 analystTargetOneYear = null,
-                lastUpdateEpochSec = null,
+                lastUpdateEpochSec = System.currentTimeMillis() / 1000L,
                 sector = metadata.fundTypeName?.trim()?.ifBlank { null },
                 industry = resolvedManager,
                 country = normalizeCountry(metadata.adminCompanyCountry),
@@ -134,7 +146,7 @@ class AvanzaFundClient(
         return parseFundGuide(orderBookId = orderBookId, payload = payload, expectedIsin = expectedIsin)
     }
 
-    private fun fetchFundHistory(orderBookId: String, latestNav: Double?): List<StockHistoricalPoint> {
+    private fun fetchFundHistory(orderBookId: String, latestNav: Double?): Pair<List<StockHistoricalPoint>, Boolean> {
         if (latestNav != null && latestNav.isFinite() && latestNav > 0.0) {
             val mergedByDate = linkedMapOf<LocalDate, Double>()
             // Fetch long-term weekly series first, then overlay 1-year daily resolution so both 1D/1W/1M and 5Y/All are accurate.
@@ -158,7 +170,7 @@ class AvanzaFundClient(
             if (mergedByDate.isNotEmpty()) {
                 return mergedByDate.entries
                     .sortedBy { it.key }
-                    .map { (date, close) -> StockHistoricalPoint(date = date, close = close) }
+                    .map { (date, close) -> StockHistoricalPoint(date = date, close = close) } to true
             }
         }
 
@@ -168,10 +180,10 @@ class AvanzaFundClient(
                 parsePriceChart(payload)
             }.getOrDefault(emptyList())
             if (points.isNotEmpty()) {
-                return points
+                return points to false
             }
         }
-        return emptyList()
+        return emptyList<StockHistoricalPoint>() to false
     }
 
     private fun getJson(url: String): JsonElement {
@@ -329,6 +341,40 @@ class AvanzaFundClient(
             return byDate.entries
                 .sortedBy { it.key }
                 .map { (date, close) -> StockHistoricalPoint(date = date, close = close) }
+        }
+
+        fun reconcileFundNavHistory(
+            history: List<StockHistoricalPoint>,
+            navDate: LocalDate?,
+            resolvedPrice: Double,
+            changePercent: Double?,
+            scaledByLatestNav: Boolean,
+        ): List<StockHistoricalPoint> {
+            if (navDate == null || !resolvedPrice.isFinite() || resolvedPrice <= 0.0) return history
+            if (history.isEmpty()) return emptyList()
+            val ordered = history.sortedBy(StockHistoricalPoint::date)
+            val last = ordered.last()
+            return when {
+                navDate.isAfter(last.date) -> {
+                    if (scaledByLatestNav) {
+                        if (changePercent == null || !changePercent.isFinite() || changePercent <= -100.0) {
+                            // Scaled guide chart already anchored last.close to resolvedPrice; without
+                            // an independent prior close, do not append a duplicate point that yields 0%.
+                            return ordered
+                        }
+                        val factor = 1.0 / (1.0 + (changePercent / 100.0))
+                        if (!factor.isFinite() || factor <= 0.0) return ordered
+                        ordered.map { pt -> pt.copy(close = pt.close * factor) } +
+                            StockHistoricalPoint(date = navDate, close = resolvedPrice)
+                    } else {
+                        ordered + StockHistoricalPoint(date = navDate, close = resolvedPrice)
+                    }
+                }
+                navDate == last.date -> {
+                    ordered.dropLast(1) + last.copy(close = resolvedPrice)
+                }
+                else -> ordered
+            }
         }
 
         private fun normalizeCountry(raw: String?): String {

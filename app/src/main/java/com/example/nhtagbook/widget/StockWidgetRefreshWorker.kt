@@ -8,20 +8,25 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.saucetracker.stock.StockHistoricalPoint
 import com.example.saucetracker.stock.StockLocalStore
 import com.example.saucetracker.stock.StockRepository
+import com.example.saucetracker.stock.fundNavDate
 import com.example.saucetracker.stock.isCashSymbol
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.time.Instant
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 class StockWidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val context = applicationContext
         if (!StockWidgetProvider.hasDataConsumers(context) || stockWidgetHidden(context)) return Result.success()
-        val holdings = StockLocalStore(context).loadHoldings().filterNot { isCashSymbol(it.symbol) }
+        val localStore = StockLocalStore(context)
+        val holdings = localStore.loadHoldings().filterNot { isCashSymbol(it.symbol) }
         val symbols = holdings.map { StockRepository.normalizeSymbol(it.symbol) }.distinct()
         val funds = holdings.filter(::widgetFund).mapTo(hashSetOf()) { StockRepository.normalizeSymbol(it.symbol) }
         val cached = loadWidgetQuotes(context).filterKeys { it in symbols }.toMutableMap()
@@ -30,26 +35,85 @@ class StockWidgetRefreshWorker(context: Context, params: WorkerParameters) : Cor
         val repo = StockRepository()
         for (batch in refresh.chunked(6)) {
             if (isStopped || stockWidgetHidden(context)) return Result.success()
-            val fetched = coroutineScope {
+            val fetchedRaw = coroutineScope {
                 batch.map { symbol ->
                     async {
-                        val regular = async { repo.fetchQuickQuote(symbol) }
-                        val session = async { repo.fetchExtendedQuote(symbol) }
+                        val fund = symbol in funds
+                        val regular = async {
+                            try {
+                                repo.fetchQuickQuote(symbol) ?: if (fund) {
+                                    repo.fetchSnapshot(symbol).getOrNull()?.let { snap ->
+                                        val navDate = snap.fundNavDate()
+                                        val nowEpoch = snap.lastUpdateEpochSec ?: Instant.now().epochSecond
+                                        StockRepository.StockQuickQuote(
+                                            symbol = symbol,
+                                            price = snap.price,
+                                            changePercent = snap.changePercent,
+                                            lastUpdateEpochSec = nowEpoch,
+                                            latestPoint = navDate?.let { StockHistoricalPoint(date = it, close = snap.price) }
+                                                ?: snap.history.lastOrNull(),
+                                            currency = snap.currency,
+                                            fundPriceDate = navDate,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                        val session = async {
+                            if (fund) {
+                                null
+                            } else {
+                                try {
+                                    repo.fetchExtendedQuote(symbol)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
+                        }
                         val daily = regular.await()?.takeIf { it.price.isFinite() && it.price > 0 }
                         val extended = session.await()
-                        val fund = symbol in funds
-                        symbol to WidgetQuotes(
-                            regular = newestWidgetQuote(cached[symbol]?.regular, daily?.let {
-                                WidgetRegularQuote(it.price, it.changePercent, it.currency, it.lastUpdateEpochSec,
-                                    it.latestPoint?.date?.takeIf { fund })
-                            }, fund),
-                            session = extended?.let {
-                                WidgetSessionQuote(it.changeAmount, it.currency, it.preMarket, it.epochSeconds, it.validUntilEpochSeconds)
-                            } ?: cached[symbol]?.session?.takeIf { it.validUntil > Instant.now().epochSecond },
-                            fetchedAt = Instant.now().epochSecond,
-                        )
+                        val navDate = (daily?.fundPriceDate ?: daily?.latestPoint?.date)?.takeIf { fund }
+                        Triple(symbol, daily to navDate, extended)
                     }
                 }.awaitAll()
+            }
+            val observedToday = LocalDate.now()
+            val batchFundDates = buildMap {
+                fetchedRaw.forEach { (symbol, dailyPair, _) ->
+                    dailyPair.second?.let { put(symbol, it) }
+                }
+            }
+            val observations = localStore.recordFundNavObservations(batchFundDates, observedToday = observedToday)
+            val nowEpoch = Instant.now().epochSecond
+            val fetched = fetchedRaw.map { (symbol, dailyPair, extended) ->
+                val (daily, navDate) = dailyPair
+                val fund = symbol in funds
+                val matchingObs = observations[symbol]?.takeIf { it.priceDate == navDate }
+                val visibleDate = if (fund && navDate != null) matchingObs?.visibleDate else null
+                symbol to WidgetQuotes(
+                    regular = newestWidgetQuote(cached[symbol]?.regular, daily?.let {
+                        WidgetRegularQuote(
+                            price = it.price,
+                            percent = it.changePercent,
+                            currency = it.currency,
+                            time = it.lastUpdateEpochSec,
+                            fundPriceDate = navDate,
+                            fundVisibleDate = visibleDate,
+                        )
+                    }, fund),
+                    session = extended?.let {
+                        WidgetSessionQuote(it.changeAmount, it.currency, it.preMarket, it.epochSeconds, it.validUntilEpochSeconds)
+                    } ?: cached[symbol]?.session?.takeIf { it.validUntil > nowEpoch },
+                    fetchedAt = nowEpoch,
+                )
             }
             cached.putAll(fetched)
         }
