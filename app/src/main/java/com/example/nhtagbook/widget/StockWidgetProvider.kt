@@ -136,7 +136,7 @@ class StockWidgetProvider : AppWidgetProvider() {
             observer = listener
             stockWidgetAppPrefs(app).registerOnSharedPreferenceChangeListener(listener)
             app.getSharedPreferences("stock_tracker_backend", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(listener)
-            if (StockOverviewNotification.enabled(app)) {
+            if (hasDataConsumers(app)) {
                 StockWidgetRefreshWorker.schedule(app)
                 refresh(app)
             }

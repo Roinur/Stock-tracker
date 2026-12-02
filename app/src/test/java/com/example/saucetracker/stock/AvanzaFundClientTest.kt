@@ -216,4 +216,17 @@ class AvanzaFundClientTest {
         val mergedUnknown = repo.mergeFundSnapshots(primary = noHistoryAvanza, fallback = fresherLfWithoutChange)!!
         assertNull(mergedUnknown.changePercent)
     }
+
+    @Test
+    fun resolveYahooLookupDisplayName_prefersLongNameWhenShortNameIsFundTicker() {
+        val name = StockRepository.resolveYahooLookupDisplayName(
+            symbol = "0P0000YVZ3.ST",
+            canonical = "0P0000YVZ3.ST",
+            quoteType = "MUTUALFUND",
+            shortName = "0P0000YVZ3.ST",
+            longName = "Länsförsäkringar Global Index",
+            fallbackName = null,
+        )
+        assertEquals("Länsförsäkringar Global Index", name)
+    }
 }

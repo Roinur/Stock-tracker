@@ -684,15 +684,19 @@ class StockRepository {
             val symbol = obj.stringAt("symbol")?.trim().orEmpty()
             if (symbol.isBlank()) return@mapNotNull null
             val exchange = obj.stringAt("exchange") ?: obj.stringAt("exchDisp")
-            val displayName = obj.stringAt("shortname")
-                ?: obj.stringAt("longname")
-                ?: obj.stringAt("name")
-                ?: symbol
             val canonical = buildCanonicalSymbol(symbol, exchange)
+            val displayName = resolveYahooLookupDisplayName(
+                symbol = symbol,
+                canonical = canonical,
+                quoteType = quoteType,
+                shortName = obj.stringAt("shortname"),
+                longName = obj.stringAt("longname"),
+                fallbackName = obj.stringAt("name"),
+            )
             StockSearchResult(
                 symbol = canonical,
                 displaySymbol = displayTicker(canonical),
-                name = displayName.trim().ifBlank { displayTicker(canonical) },
+                name = displayName,
             )
         }.distinctBy { it.symbol }
     }
@@ -745,10 +749,23 @@ class StockRepository {
 
     private fun fetchDirectFundSnapshotByYahooTicker(rawSymbol: String): StockSnapshot? {
         val normalized = normalizeSymbol(rawSymbol)
+        val display = displayTicker(normalized)
+        fun isUsableFundName(candidate: String?): Boolean {
+            val cleaned = candidate?.trim().orEmpty()
+            return cleaned.isNotBlank() &&
+                !cleaned.equals(normalized, ignoreCase = true) &&
+                !cleaned.equals(display, ignoreCase = true)
+        }
         val lookupHits = runCatching { fetchYahooLookupResults(normalized) }.getOrDefault(emptyList())
-        val resolvedName = lookupHits.firstOrNull { it.name.isNotBlank() && !it.name.equals(normalized, ignoreCase = true) }?.name
+        val exactHit = lookupHits.firstOrNull {
+            it.symbol.equals(normalized, ignoreCase = true) && isUsableFundName(it.name)
+        }
+        val resolvedName = (exactHit ?: lookupHits.firstOrNull { isUsableFundName(it.name) })?.name
+            ?: runCatching { fetchYahooChart(normalized)?.longName }.getOrNull()?.takeIf(::isUsableFundName)
             ?: return null
-        val fundMatches = runCatching { avanzaFundClient.searchFunds(resolvedName, maxResults = 4) }.getOrDefault(emptyList())
+        val fundMatches = runCatching { avanzaFundClient.searchFunds(resolvedName, maxResults = 4) }
+            .getOrDefault(emptyList())
+            .sortedByDescending { it.name.equals(resolvedName, ignoreCase = true) }
         for (match in fundMatches) {
             if (!looksLikeIsin(match.symbol)) continue
             val snap = fetchDirectFundSnapshotByIsin(match.symbol)
@@ -1840,6 +1857,29 @@ class StockRepository {
         fun looksLikeYahooFundTicker(rawSymbol: String): Boolean {
             val base = rawSymbol.trim().uppercase(Locale.US).substringBefore(".")
             return base.startsWith("0P") && base.length >= 8
+        }
+
+        internal fun resolveYahooLookupDisplayName(
+            symbol: String,
+            canonical: String,
+            quoteType: String?,
+            shortName: String?,
+            longName: String?,
+            fallbackName: String?,
+        ): String {
+            val ticker = displayTicker(canonical)
+            val ordered = if (quoteType.equals("MUTUALFUND", ignoreCase = true)) {
+                listOf(longName, shortName, fallbackName)
+            } else {
+                listOf(shortName, longName, fallbackName)
+            }
+            val cleaned = ordered.mapNotNull { it?.trim()?.ifBlank { null } }
+            return cleaned.firstOrNull { candidate ->
+                !candidate.equals(symbol.trim(), ignoreCase = true) &&
+                    !candidate.equals(canonical, ignoreCase = true) &&
+                    !candidate.equals(ticker, ignoreCase = true)
+            } ?: cleaned.firstOrNull()
+                ?: ticker.ifBlank { symbol.trim() }
         }
 
         internal fun parseEodPegRatio(fundamentals: JsonObject?): Double? {

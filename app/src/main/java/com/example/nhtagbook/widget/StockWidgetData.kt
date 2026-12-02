@@ -66,7 +66,11 @@ internal class StockWidgetData(private val context: Context) {
     private val quotes = loadWidgetQuotes(context)
     private val settings = stockWidgetSettings(context)
     private val converter = StockCurrencyConverter(
-        local.loadExchangeRates() + if (settings.currency == StockDisplayCurrency.AUTO) emptyMap() else stockWidgetFxRates(context)
+        if (settings.currency == StockDisplayCurrency.AUTO) {
+            stockWidgetFxRates(context) + local.loadExchangeRates()
+        } else {
+            local.loadExchangeRates() + stockWidgetFxRates(context)
+        }
     )
     private val now = Instant.now().epochSecond
     private val appCurrency = runCatching {
