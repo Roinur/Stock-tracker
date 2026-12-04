@@ -229,4 +229,155 @@ class AvanzaFundClientTest {
         )
         assertEquals("Länsförsäkringar Global Index", name)
     }
+
+    @Test
+    fun mergeUpdatedFundSnapshot_updatesNewerNavAndMergesHistory() {
+        val existing = StockSnapshot(
+            symbol = "SE0000538944",
+            displaySymbol = "SE0000538944",
+            name = "Swedbank Robur Technology A",
+            logoUrl = "https://example.com/robur.png",
+            price = 1715.35,
+            changePercent = -0.35,
+            trailingPeRatio = null,
+            forwardPeRatio = null,
+            psRatio = null,
+            analystTargetOneYear = null,
+            lastUpdateEpochSec = 1000L,
+            sector = "Aktiefond",
+            industry = "Swedbank Robur",
+            country = "Sverige",
+            exchange = "Avanza",
+            currency = "SEK",
+            dividendPerShare = null,
+            exDividendDate = null,
+            earningsDate = LocalDate.of(2026, 12, 2),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 1), 1721.37),
+                StockHistoricalPoint(LocalDate.of(2026, 12, 2), 1715.35),
+            ),
+            dividendHistory = emptyList(),
+        )
+        val incoming = existing.copy(
+            logoUrl = null,
+            price = 1752.80,
+            changePercent = 2.18,
+            lastUpdateEpochSec = 2000L,
+            sector = null,
+            earningsDate = LocalDate.of(2026, 12, 3),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 3), 1752.80),
+            ),
+        )
+
+        val merged = mergeUpdatedFundSnapshot(existing = existing, incoming = incoming)
+        assertNotNull(merged)
+        assertEquals(1752.80, merged!!.price, 0.0001)
+        assertEquals(2.18, merged.changePercent!!, 0.0001)
+        assertEquals(LocalDate.of(2026, 12, 3), merged.earningsDate)
+        assertEquals("https://example.com/robur.png", merged.logoUrl)
+        assertEquals("Aktiefond", merged.sector)
+        assertEquals(3, merged.history.size)
+        assertEquals(LocalDate.of(2026, 12, 3), merged.history.last().date)
+        assertEquals(1752.80, merged.history.last().close, 0.0001)
+    }
+
+    @Test
+    fun mergeUpdatedFundSnapshot_neverRollsBackNewerCachedNavDate() {
+        val existing = StockSnapshot(
+            symbol = "SE0000538944",
+            displaySymbol = "SE0000538944",
+            name = "Swedbank Robur Technology A",
+            logoUrl = null,
+            price = 1752.80,
+            changePercent = 2.18,
+            trailingPeRatio = null,
+            forwardPeRatio = null,
+            psRatio = null,
+            analystTargetOneYear = null,
+            lastUpdateEpochSec = 2000L,
+            sector = null,
+            industry = null,
+            country = null,
+            exchange = null,
+            currency = "SEK",
+            dividendPerShare = null,
+            exDividendDate = null,
+            earningsDate = LocalDate.of(2026, 12, 3),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 2), 1715.35),
+                StockHistoricalPoint(LocalDate.of(2026, 12, 3), 1752.80),
+            ),
+            dividendHistory = emptyList(),
+        )
+        val staleIncoming = existing.copy(
+            price = 1715.35,
+            changePercent = -0.35,
+            lastUpdateEpochSec = 3000L,
+            earningsDate = LocalDate.of(2026, 12, 2),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 1), 1721.37),
+                StockHistoricalPoint(LocalDate.of(2026, 12, 2), 1715.35),
+            ),
+        )
+
+        val merged = mergeUpdatedFundSnapshot(existing = existing, incoming = staleIncoming)
+        assertNotNull(merged)
+        // Headline values must stay at 2026-12-03, while earlier 2026-12-01 date is backfilled.
+        assertEquals(1752.80, merged!!.price, 0.0001)
+        assertEquals(2.18, merged.changePercent!!, 0.0001)
+        assertEquals(LocalDate.of(2026, 12, 3), merged.earningsDate)
+        assertEquals(3, merged.history.size)
+        assertEquals(LocalDate.of(2026, 12, 1), merged.history.first().date)
+
+        // When stale response has no new history dates to backfill, returns null (no-op).
+        val noOp = mergeUpdatedFundSnapshot(
+            existing = existing,
+            incoming = staleIncoming.copy(history = listOf(StockHistoricalPoint(LocalDate.of(2026, 12, 2), 1715.35))),
+        )
+        assertNull(noOp)
+    }
+
+    @Test
+    fun mergeUpdatedFundSnapshot_derivesChangeFromMergedHistoryInsteadOfBorrowingOlderPercent() {
+        val existing = StockSnapshot(
+            symbol = "SE0005188836",
+            displaySymbol = "SE0005188836",
+            name = "Länsförsäkringar Global Index",
+            logoUrl = null,
+            price = 619.9832,
+            changePercent = -0.70,
+            trailingPeRatio = null,
+            forwardPeRatio = null,
+            psRatio = null,
+            analystTargetOneYear = null,
+            lastUpdateEpochSec = 1000L,
+            sector = null,
+            industry = null,
+            country = null,
+            exchange = null,
+            currency = "SEK",
+            dividendPerShare = null,
+            exDividendDate = null,
+            earningsDate = LocalDate.of(2026, 12, 2),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 2), 619.9832),
+            ),
+            dividendHistory = emptyList(),
+        )
+        val incoming = existing.copy(
+            price = 623.1354,
+            changePercent = null,
+            lastUpdateEpochSec = 2000L,
+            earningsDate = LocalDate.of(2026, 12, 3),
+            history = listOf(
+                StockHistoricalPoint(LocalDate.of(2026, 12, 3), 623.1354),
+            ),
+        )
+
+        val merged = mergeUpdatedFundSnapshot(existing = existing, incoming = incoming)
+        assertNotNull(merged)
+        val expectedPct = ((623.1354 - 619.9832) / 619.9832) * 100.0
+        assertEquals(expectedPct, merged!!.changePercent!!, 0.0001)
+    }
 }

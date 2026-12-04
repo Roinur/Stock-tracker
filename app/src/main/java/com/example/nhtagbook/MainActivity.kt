@@ -244,6 +244,7 @@ import com.example.saucetracker.stock.CashInterestCadence
 import com.example.saucetracker.stock.StockDetailPayload
 import com.example.saucetracker.stock.StockLocalStore
 import com.example.saucetracker.stock.fundNavDate
+import com.example.saucetracker.stock.mergeUpdatedFundSnapshot
 import com.example.saucetracker.stock.StockHoldingMetrics
 import com.example.saucetracker.stock.StockPortfolioActivityRow
 import com.example.saucetracker.stock.StockPortfolioPoint
@@ -9112,68 +9113,17 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
                         val existing = updatedSnapshots[sym]
                         val freshFundSnapshot = quick.fundSnapshot
                         if (freshFundSnapshot != null) {
-                            val existingNavDate = existing?.fundNavDate()
-                            val incomingNavDate = quick.fundPriceDate ?: freshFundSnapshot.fundNavDate()
-                            val incomingIsOlder = existing != null &&
-                                existingNavDate != null &&
-                                (incomingNavDate == null || incomingNavDate.isBefore(existingNavDate))
-                            val sameCurrency = existing == null ||
-                                existing.currency == null ||
-                                (freshFundSnapshot.currency ?: quick.currency) == null ||
-                                existing.currency.equals(freshFundSnapshot.currency ?: quick.currency, ignoreCase = true)
-                            if (incomingIsOlder) {
-                                // Never roll back headline price/percentage/NAV date to an older response;
-                                // only backfill missing historical dates without replacing existing points.
-                                if (sameCurrency && freshFundSnapshot.history.isNotEmpty()) {
-                                    val byDate = freshFundSnapshot.history.associateByTo(linkedMapOf()) { it.date }
-                                    existing!!.history.forEach { byDate[it.date] = it }
-                                    val backfilledHistory = byDate.values.sortedBy { it.date }
-                                    if (backfilledHistory.size > existing.history.size) {
-                                        updatedSnapshots[sym] = existing.copy(history = backfilledHistory)
-                                        updatedCount += 1
-                                    }
-                                }
-                            } else {
-                                val mergedHistory = if (existing != null && sameCurrency && existing.history.isNotEmpty()) {
-                                    val byDate = existing.history.associateByTo(linkedMapOf()) { it.date }
-                                    freshFundSnapshot.history.forEach { byDate[it.date] = it }
-                                    byDate.values.sortedBy { it.date }
-                                } else {
-                                    freshFundSnapshot.history
-                                }
-                                val derivedChange = if (
-                                    incomingNavDate != null &&
-                                    mergedHistory.size >= 2 &&
-                                    mergedHistory.last().date == incomingNavDate
-                                ) {
-                                    val prev = mergedHistory[mergedHistory.lastIndex - 1].close
-                                    val latest = mergedHistory.last().close
-                                    if (prev.isFinite() && prev > 0.0 && latest.isFinite()) {
-                                        ((latest - prev) / prev) * 100.0
-                                    } else {
-                                        null
-                                    }
-                                } else {
-                                    null
-                                }
-                                val compatibleExistingChange = if (
-                                    existing != null && sameCurrency && existingNavDate == incomingNavDate
-                                ) {
-                                    existing.changePercent
-                                } else {
-                                    null
-                                }
-                                updatedSnapshots[sym] = freshFundSnapshot.copy(
-                                    symbol = sym,
-                                    name = freshFundSnapshot.name.ifBlank { existing?.name.orEmpty() },
-                                    logoUrl = freshFundSnapshot.logoUrl?.takeIf { it.isNotBlank() } ?: existing?.logoUrl,
-                                    price = quick.price,
-                                    changePercent = quick.changePercent ?: derivedChange ?: compatibleExistingChange,
-                                    lastUpdateEpochSec = quick.lastUpdateEpochSec ?: existing?.lastUpdateEpochSec,
-                                    earningsDate = incomingNavDate ?: freshFundSnapshot.earningsDate,
-                                    history = mergedHistory,
-                                    currency = freshFundSnapshot.currency ?: quick.currency ?: existing?.currency,
-                                )
+                            val mergedFund = mergeUpdatedFundSnapshot(
+                                existing = existing,
+                                incoming = freshFundSnapshot,
+                                incomingNavDate = quick.fundPriceDate ?: freshFundSnapshot.fundNavDate(),
+                                incomingPrice = quick.price,
+                                incomingChangePercent = quick.changePercent,
+                                incomingCurrency = quick.currency,
+                                incomingLastUpdateEpochSec = quick.lastUpdateEpochSec,
+                            )
+                            if (mergedFund != null && mergedFund != existing) {
+                                updatedSnapshots[sym] = mergedFund
                                 updatedCount += 1
                             }
                         } else if (existing != null) {

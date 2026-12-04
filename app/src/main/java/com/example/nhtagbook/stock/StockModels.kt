@@ -89,6 +89,89 @@ internal fun StockSnapshot.fundNavDate(referenceDate: LocalDate = LocalDate.now(
     }
 }
 
+internal fun mergeUpdatedFundSnapshot(
+    existing: StockSnapshot?,
+    incoming: StockSnapshot,
+    incomingNavDate: LocalDate? = incoming.fundNavDate(),
+    incomingPrice: Double = incoming.price,
+    incomingChangePercent: Double? = incoming.changePercent,
+    incomingCurrency: String? = incoming.currency,
+    incomingLastUpdateEpochSec: Long? = incoming.lastUpdateEpochSec,
+): StockSnapshot? {
+    if (!incomingPrice.isFinite() || incomingPrice <= 0.0) return null
+    val symbol = StockRepository.normalizeSymbol(incoming.symbol.ifBlank { existing?.symbol.orEmpty() })
+    if (symbol.isBlank()) return null
+    val existingNavDate = existing?.fundNavDate()
+    val resolvedIncomingCurrency = incomingCurrency ?: incoming.currency
+    val sameCurrency = existing == null ||
+        existing.currency == null ||
+        resolvedIncomingCurrency == null ||
+        existing.currency.equals(resolvedIncomingCurrency, ignoreCase = true)
+    val incomingIsOlder = existing != null &&
+        existingNavDate != null &&
+        (incomingNavDate == null || incomingNavDate.isBefore(existingNavDate))
+    if (incomingIsOlder) {
+        // Never roll back headline price/percentage/NAV date to an older response;
+        // only backfill missing historical dates without replacing existing points.
+        if (sameCurrency && incoming.history.isNotEmpty()) {
+            val byDate = incoming.history.associateByTo(linkedMapOf()) { it.date }
+            existing!!.history.forEach { byDate[it.date] = it }
+            val backfilledHistory = byDate.values.sortedBy { it.date }
+            if (backfilledHistory.size > existing.history.size) {
+                return existing.copy(history = backfilledHistory)
+            }
+        }
+        return null
+    }
+    val mergedHistory = if (existing != null && sameCurrency && existing.history.isNotEmpty()) {
+        val byDate = existing.history.associateByTo(linkedMapOf()) { it.date }
+        incoming.history.forEach { byDate[it.date] = it }
+        byDate.values.sortedBy { it.date }
+    } else {
+        incoming.history.sortedBy { it.date }
+    }
+    val derivedChange = if (
+        incomingNavDate != null &&
+        mergedHistory.size >= 2 &&
+        mergedHistory.last().date == incomingNavDate
+    ) {
+        val prev = mergedHistory[mergedHistory.lastIndex - 1].close
+        val latest = mergedHistory.last().close
+        if (prev.isFinite() && prev > 0.0 && latest.isFinite()) {
+            ((latest - prev) / prev) * 100.0
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+    val compatibleExistingChange = if (
+        existing != null && sameCurrency && existingNavDate == incomingNavDate
+    ) {
+        existing.changePercent
+    } else {
+        null
+    }
+    return incoming.copy(
+        symbol = symbol,
+        displaySymbol = incoming.displaySymbol.ifBlank { existing?.displaySymbol ?: symbol },
+        name = incoming.name.ifBlank { existing?.name.orEmpty() },
+        logoUrl = incoming.logoUrl?.takeIf { it.isNotBlank() } ?: existing?.logoUrl,
+        price = incomingPrice,
+        changePercent = incomingChangePercent ?: derivedChange ?: compatibleExistingChange,
+        lastUpdateEpochSec = incomingLastUpdateEpochSec ?: existing?.lastUpdateEpochSec,
+        sector = incoming.sector ?: existing?.sector,
+        industry = incoming.industry ?: existing?.industry,
+        country = incoming.country ?: existing?.country,
+        exchange = incoming.exchange ?: existing?.exchange,
+        earningsDate = incomingNavDate ?: incoming.earningsDate,
+        history = mergedHistory,
+        dividendHistory = incoming.dividendHistory.ifEmpty { existing?.dividendHistory.orEmpty() },
+        earningsHistory = incoming.earningsHistory.ifEmpty { existing?.earningsHistory.orEmpty() },
+        currency = resolvedIncomingCurrency ?: existing?.currency,
+    )
+}
+
 data class StockSearchResult(
     val symbol: String,
     val displaySymbol: String,

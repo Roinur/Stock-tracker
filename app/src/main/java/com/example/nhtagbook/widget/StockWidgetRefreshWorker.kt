@@ -54,6 +54,7 @@ class StockWidgetRefreshWorker(context: Context, params: WorkerParameters) : Cor
                                                 ?: snap.history.lastOrNull(),
                                             currency = snap.currency,
                                             fundPriceDate = navDate,
+                                            fundSnapshot = snap.copy(symbol = symbol, lastUpdateEpochSec = nowEpoch),
                                         )
                                     }
                                 } else {
@@ -91,7 +92,28 @@ class StockWidgetRefreshWorker(context: Context, params: WorkerParameters) : Cor
                     dailyPair.second?.let { put(symbol, it) }
                 }
             }
+            val batchFundSnapshots = buildMap {
+                fetchedRaw.forEach { (symbol, dailyPair, _) ->
+                    val (daily, navDate) = dailyPair
+                    val fundSnap = daily?.fundSnapshot
+                    if (symbol in funds && fundSnap != null) {
+                        put(
+                            symbol,
+                            fundSnap.copy(
+                                symbol = symbol,
+                                price = daily.price,
+                                changePercent = daily.changePercent ?: fundSnap.changePercent,
+                                currency = daily.currency ?: fundSnap.currency,
+                                lastUpdateEpochSec = daily.lastUpdateEpochSec ?: fundSnap.lastUpdateEpochSec,
+                            ) to navDate
+                        )
+                    }
+                }
+            }
             val observations = localStore.recordFundNavObservations(batchFundDates, observedToday = observedToday)
+            if (batchFundSnapshots.isNotEmpty()) {
+                localStore.mergeFundSnapshotsIntoCache(batchFundSnapshots)
+            }
             val nowEpoch = Instant.now().epochSecond
             val fetched = fetchedRaw.map { (symbol, dailyPair, extended) ->
                 val (daily, navDate) = dailyPair

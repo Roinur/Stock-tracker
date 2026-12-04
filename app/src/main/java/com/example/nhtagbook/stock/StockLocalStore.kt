@@ -227,10 +227,10 @@ class StockLocalStore(context: Context) {
         prefs.edit().putString(KEY_SELECTED_SYMBOL, StockRepository.normalizeSymbol(symbol)).apply()
     }
 
-    fun loadSnapshotCache(): Map<String, StockSnapshot> {
+    fun loadSnapshotCache(): Map<String, StockSnapshot> = synchronized(snapshotCacheLock) {
         val raw = prefs.getString(KEY_SNAPSHOTS_CACHE, null).orEmpty()
-        if (raw.isBlank()) return emptyMap()
-        return runCatching {
+        if (raw.isBlank()) return@synchronized emptyMap()
+        return@synchronized runCatching {
             val root = JSONObject(raw)
             val out = linkedMapOf<String, StockSnapshot>()
             val keys = root.keys()
@@ -306,7 +306,7 @@ class StockLocalStore(context: Context) {
         }.getOrElse { emptyMap() }
     }
 
-    fun saveSnapshotCache(snapshots: Map<String, StockSnapshot>) {
+    fun saveSnapshotCache(snapshots: Map<String, StockSnapshot>) = synchronized(snapshotCacheLock) {
         val root = JSONObject()
         snapshots.forEach { (symbol, snapshot) ->
             val historyArray = JSONArray()
@@ -367,6 +367,38 @@ class StockLocalStore(context: Context) {
             .putString(KEY_SNAPSHOTS_CACHE, root.toString())
             .putLong(KEY_LAST_REFRESH_EPOCH_MS, System.currentTimeMillis())
             .apply()
+    }
+
+    internal fun mergeFundSnapshotsIntoCache(
+        incomingSnapshots: Map<String, Pair<StockSnapshot, LocalDate?>>,
+    ): Boolean = synchronized(snapshotCacheLock) {
+        if (incomingSnapshots.isEmpty()) return@synchronized false
+        val trackedSymbols = loadHoldings()
+            .mapTo(hashSetOf()) { StockRepository.normalizeSymbol(it.symbol) }
+        val current = loadSnapshotCache().toMutableMap()
+        var changed = false
+        incomingSnapshots.forEach { (rawSymbol, pair) ->
+            val symbol = StockRepository.normalizeSymbol(rawSymbol)
+            if (symbol !in trackedSymbols) return@forEach
+            val (incoming, incomingNavDate) = pair
+            val existing = current[symbol]
+            val merged = mergeUpdatedFundSnapshot(
+                existing = existing,
+                incoming = incoming,
+                incomingNavDate = incomingNavDate ?: incoming.fundNavDate(),
+            ) ?: return@forEach
+            val onlyTimestampChanged = existing != null &&
+                existing.lastUpdateEpochSec != null &&
+                merged.copy(lastUpdateEpochSec = existing.lastUpdateEpochSec) == existing
+            if (!onlyTimestampChanged && merged != existing) {
+                current[symbol] = merged
+                changed = true
+            }
+        }
+        if (changed) {
+            saveSnapshotCache(current)
+        }
+        changed
     }
 
     fun loadExchangeRates(): Map<String, Double> {
@@ -580,6 +612,7 @@ class StockLocalStore(context: Context) {
 
     companion object {
         private val fundNavObservationLock = Any()
+        private val snapshotCacheLock = Any()
         private const val PREFS_NAME = "stock_tracker_backend"
         private const val KEY_HOLDINGS = "holdings"
         private const val KEY_NEXT_HOLDING_ID = "next_holding_id"
