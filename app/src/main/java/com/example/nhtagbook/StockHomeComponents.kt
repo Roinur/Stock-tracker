@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -89,6 +90,12 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -609,6 +616,8 @@ internal fun StockHeroPortfolioCard(
     periodGainMoney: Double?,
     historyLoading: Boolean = false,
     chartRange: StockChartRange,
+    percentMode: Boolean = true,
+    onTogglePercentMode: () -> Unit = {},
     incognitoModeEnabled: Boolean,
     onSelectChartRange: (StockChartRange) -> Unit,
     onChooseCurrency: () -> Unit,
@@ -646,11 +655,53 @@ internal fun StockHeroPortfolioCard(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 45.dp), contentAlignment = Alignment.Center) {
-                val side = minOf(88.dp, maxWidth * 0.235f)
-                if (!incognitoModeEnabled && chartRange != StockChartRange.ALL) {
-                    Row(Modifier.align(Alignment.CenterStart).width(side)) {
-                        OverviewWindowArrow("Previous chart window", true, onPreviousWindow, Modifier.weight(1f))
-                        OverviewWindowArrow("Next chart window", false, onNextWindow, Modifier.weight(1f))
+                val side = minOf(68.dp, maxWidth * 0.21f)
+                if (!incognitoModeEnabled) {
+                    val percentToggleDescription = if (percentMode) {
+                        stockText("Percent return chart active. Tap for total value chart.", "Procentgraf aktiv. Tryck för totalvärdesgraf.")
+                    } else {
+                        stockText("Total value chart active. Tap for percent return chart.", "Totalvärdesgraf aktiv. Tryck för procentgraf.")
+                    }
+                    val toggleContainer by animateColorAsState(
+                        targetValue = if (percentMode) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+                        },
+                        animationSpec = tween(durationMillis = 160),
+                        label = "overview-percent-toggle-bg"
+                    )
+                    val toggleContent by animateColorAsState(
+                        targetValue = if (percentMode) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(durationMillis = 160),
+                        label = "overview-percent-toggle-fg"
+                    )
+                    Surface(
+                        onClick = onTogglePercentMode,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .semantics {
+                                contentDescription = percentToggleDescription
+                                role = Role.Switch
+                                toggleableState = ToggleableState(percentMode)
+                            },
+                        shape = RoundedCornerShape(999.dp),
+                        color = toggleContainer
+                    ) {
+                        Text(
+                            text = "%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = toggleContent,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .widthIn(min = 38.dp)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
                 val amount = if (incognitoModeEnabled) "••••••" else formatStockMoney(valuation.totalValue, summaryCurrency)
@@ -827,17 +878,38 @@ internal fun StockHeroPortfolioCard(
                     trendTint = trendTint,
                     plotBackground = Color.Transparent,
                     overlays = overlays,
-                    isReturnIndex = true,
+                    isReturnIndex = percentMode,
                     primarySeriesLabel = collectionLabel,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            LazyRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(StockChartRange.entries, key = { it.name }) { range ->
-                    StockHomeChoice(range.localizedLabel(), range == chartRange) { onSelectChartRange(range) }
+                if (!incognitoModeEnabled && chartRange != StockChartRange.ALL) {
+                    OverviewWindowArrow(
+                        label = stockText("Previous chart window", "Föregående period"),
+                        backwards = true,
+                        action = onPreviousWindow,
+                        modifier = Modifier.width(34.dp)
+                    )
+                }
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                ) {
+                    items(StockChartRange.entries, key = { it.name }) { range ->
+                        StockHomeChoice(range.localizedLabel(), range == chartRange) { onSelectChartRange(range) }
+                    }
+                }
+                if (!incognitoModeEnabled && chartRange != StockChartRange.ALL) {
+                    OverviewWindowArrow(
+                        label = stockText("Next chart window", "Nästa period"),
+                        backwards = false,
+                        action = onNextWindow,
+                        modifier = Modifier.width(34.dp)
+                    )
                 }
             }
         } else if (incognitoModeEnabled) {

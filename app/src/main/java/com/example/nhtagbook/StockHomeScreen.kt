@@ -559,33 +559,28 @@ private fun StockOverviewTab(
             aligned.chartWindow(vm.stockChartRange, anchorDate) { it.date }
         }
     }
-    val dailyActiveHistoryPoints = remember(dailyPortfolioSlice) {
-        dailyPortfolioSlice.map { StockHistoricalPoint(date = it.date, close = it.returnIndex) }
-    }
-    val dailyPeriodGainMoney = remember(dailyPortfolioSlice) {
-        if (dailyPortfolioSlice.size < 2) {
-            null
-        } else {
-            val first = dailyPortfolioSlice.first()
-            val last = dailyPortfolioSlice.last()
-            (last.value - first.value) - (last.cumulativeNetFlow - first.cumulativeNetFlow)
-        }
-    }
-    val primaryIntradayRange = windowBack == 0 && (vm.stockChartRange == StockChartRange.DAY ||
-        vm.stockChartRange == StockChartRange.WEEK ||
-        vm.stockChartRange == StockChartRange.MONTH)
     val intradayRangePoints = vm.stockPortfolioIntradayHistory
     val intradaySettled = vm.isPortfolioIntradaySettledFor(vm.stockChartRange)
-    val primarySeriesPending = primaryIntradayRange && !intradaySettled
-    val useIntradayRange = primaryIntradayRange &&
-        intradaySettled &&
-        intradayRangePoints.size >= 2
-    val activeHistoryPoints = remember(dailyActiveHistoryPoints, intradayRangePoints, useIntradayRange) {
-        if (useIntradayRange) intradayRangePoints else dailyActiveHistoryPoints
+    val chartSeries = remember(
+        dailyPortfolioSlice,
+        intradayRangePoints,
+        vm.stockChartRange,
+        windowBack,
+        intradaySettled,
+        vm.stockOverviewPercentMode,
+    ) {
+        resolveOverviewChartSeries(
+            dailyPortfolioSlice = dailyPortfolioSlice,
+            intradayRangePoints = intradayRangePoints,
+            chartRange = vm.stockChartRange,
+            windowBack = windowBack,
+            intradaySettled = intradaySettled,
+            percentMode = vm.stockOverviewPercentMode,
+        )
     }
-    val activePeriodGainMoney = remember(useIntradayRange, intradayRangePoints, dailyPeriodGainMoney) {
-        if (useIntradayRange) stockHistoryTrend(intradayRangePoints) else dailyPeriodGainMoney
-    }
+    val primarySeriesPending = chartSeries.primarySeriesPending
+    val activeHistoryPoints = chartSeries.points
+    val activePeriodGainMoney = chartSeries.periodGainMoney
     val activeHistoryIsIntraday = remember(activeHistoryPoints) {
         activeHistoryPoints.any { it.timestampEpochSec != null }
     }
@@ -804,6 +799,8 @@ private fun StockOverviewTab(
                     periodGainMoney = activePeriodGainMoney,
                     historyLoading = primarySeriesPending,
                     chartRange = vm.stockChartRange,
+                    percentMode = vm.stockOverviewPercentMode,
+                    onTogglePercentMode = vm::toggleStockOverviewPercentMode,
                     incognitoModeEnabled = vm.incognitoModeEnabled,
                     onSelectChartRange = vm::chooseStockChartRange,
                     onChooseCurrency = onChooseCurrency,

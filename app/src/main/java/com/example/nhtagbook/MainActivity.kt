@@ -365,9 +365,11 @@ private const val KEY_STOCK_COLLECTION_CYCLE_ORDER = "stock_collection_cycle_ord
 private const val KEY_STOCK_ACTIVE_COLLECTION = "stock_active_collection"
 private const val KEY_STOCK_CUSTOM_COLLECTIONS = "stock_custom_collections"
 private const val KEY_STOCK_CHART_RANGE = "stock_chart_range"
+private const val KEY_STOCK_OVERVIEW_PERCENT_MODE = "stock_overview_percent_mode"
 private const val KEY_STOCK_ENTRY_SORT_RANGE = "stock_entry_sort_range"
 private val STOCK_BACKUP_BOOLEAN_PREFERENCES = setOf(
-    KEY_SHOW_THUMBNAILS, KEY_PURE_GALLERY_MODE, KEY_STOCK_EXTRA_DARK, KEY_ENTRY_PIN_PRIORITY
+    KEY_SHOW_THUMBNAILS, KEY_PURE_GALLERY_MODE, KEY_STOCK_EXTRA_DARK, KEY_ENTRY_PIN_PRIORITY,
+    KEY_STOCK_OVERVIEW_PERCENT_MODE
 )
 private val STOCK_BACKUP_STRING_PREFERENCES = setOf(
     KEY_THEME_MODE, KEY_ACCENT_MODE, KEY_STOCK_DISPLAY_CURRENCY, KEY_STOCK_TRANSACTION_CURRENCY, KEY_STOCK_TRANSACTION_LAYOUT_MODE,
@@ -5246,6 +5248,8 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         private set
     var stockChartRange by mutableStateOf(loadStockChartRange())
         private set
+    var stockOverviewPercentMode by mutableStateOf(loadStockOverviewPercentMode())
+        private set
     var stockEntrySortRange by mutableStateOf(loadStockEntrySortRange())
         private set
     var stockMarketIndices by mutableStateOf<List<MarketIndexQuote>>(emptyList())
@@ -6329,6 +6333,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
             KEY_STOCK_ACTIVE_COLLECTION to activeStockCollection,
             KEY_STOCK_CUSTOM_COLLECTIONS to encodeStringListPref(stockCustomCollections),
             KEY_STOCK_CHART_RANGE to stockChartRange.name,
+            KEY_STOCK_OVERVIEW_PERCENT_MODE to stockOverviewPercentMode.toString(),
             KEY_STOCK_ENTRY_SORT_RANGE to stockEntrySortRange.name,
             KEY_HOME_SECTION_ORDER to homeSectionOrder.joinToString(",") { it.name },
             KEY_STOCK_HOLDINGS_SECTION_ORDER to encodeStockHoldingsSectionOrder(stockHoldingsSectionOrder),
@@ -6361,6 +6366,7 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         stockTransactionCurrency = loadStockTransactionCurrency()
         stockTransactionLayoutMode = loadStockTransactionLayoutMode()
         stockChartRange = loadStockChartRange()
+        stockOverviewPercentMode = loadStockOverviewPercentMode()
         stockEntrySortRange = loadStockEntrySortRange()
         defaultEntrySortField = loadDefaultEntrySortField()
         defaultEntrySortDirection = loadDefaultEntrySortDirection(defaultEntrySortField)
@@ -9712,6 +9718,12 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putString(KEY_STOCK_CHART_RANGE, range.name).apply()
         applyStockUiPreferences()
         setStatus("Stock chart range: ${range.label}.")
+    }
+
+    fun toggleStockOverviewPercentMode() {
+        val next = !stockOverviewPercentMode
+        stockOverviewPercentMode = next
+        prefs.edit().putBoolean(KEY_STOCK_OVERVIEW_PERCENT_MODE, next).apply()
     }
 
     private fun loadStockEntrySortRange(): StockChartRange {
@@ -14731,6 +14743,10 @@ class TagBookViewModel(application: Application) : AndroidViewModel(application)
         val raw = prefs.getString(KEY_STOCK_CHART_RANGE, StockChartRange.MONTH.name).orEmpty()
         return StockChartRange.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
             ?: StockChartRange.MONTH
+    }
+
+    private fun loadStockOverviewPercentMode(): Boolean {
+        return prefs.getBoolean(KEY_STOCK_OVERVIEW_PERCENT_MODE, true)
     }
 
     private fun loadStockTagBreakdownMode(): StockTagBreakdownMode {
