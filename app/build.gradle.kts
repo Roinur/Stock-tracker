@@ -22,7 +22,7 @@ fun signingValue(vararg keys: String): String {
 }
 
 android {
-    namespace = "com.example.saucetracker"
+    namespace = "com.roinur.stocktracker"
     compileSdk = 34
 
     val releaseStoreFile = signingValue("STOCK_RELEASE_STORE_FILE", "SAUCE_RELEASE_STORE_FILE")
@@ -39,7 +39,7 @@ android {
         applicationId = "com.roinur.stocktracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
+        versionCode = 18
         versionName = "1.0"
         ndk {
             abiFilters += listOf("arm64-v8a")

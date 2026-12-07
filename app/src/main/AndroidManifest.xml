@@ -6,42 +6,53 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:name=".SauceTrackerApp"
+        android:name="com.roinur.stocktracker.app.StockTrackerApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <provider android:name="com.example.saucetracker.stock.TrackerHubStatsProvider"
-            android:authorities="${applicationId}.trackerhub.stats" android:exported="true" />
+        <provider
+            android:name="com.roinur.stocktracker.data.hub.TrackerHubStatsProvider"
+            android:authorities="${applicationId}.trackerhub.stats"
+            android:exported="true" />
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             tools:node="remove" />
-        <receiver android:name=".widget.StockWidgetProvider"
+        <receiver
+            android:name="com.example.saucetracker.widget.StockWidgetProvider"
             android:label="Stock Tracker"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/stock_widget_info" />
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stock_widget_info" />
         </receiver>
-        <service android:name=".widget.StockWidgetListService"
+        <service
+            android:name="com.example.saucetracker.widget.StockWidgetListService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
         <activity
-            android:name=".MainActivity"
+            android:name="com.roinur.stocktracker.app.MainActivity"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name="com.example.saucetracker.MainActivity"
+            android:targetActivity="com.roinur.stocktracker.app.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 
 </manifest>
