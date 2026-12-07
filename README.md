@@ -29,11 +29,21 @@ Stock Tracker 1.0 on a real device using the built-in synthetic GitHub showcase 
 
 - **Portfolio, Funds, Watchlist & Cash Accounts**: Track stocks, ISIN funds, watchlists, and interest-bearing cash accounts (monthly/yearly, compound or simple interest) across customizable collections (`Show All`, `Portfolio`, `Funds`, `Watchlist`, `Cash`, or custom collections).
 - **Multi-Currency & Historical FX**: Display portfolio values in your preferred currency while calculating cost basis and P/L using historical FX rates on each trade date, with an option to show share prices in each stock's original trading currency.
-- **Interactive Charts & Benchmarks**: High-resolution return-normalized charts (`Day`, `Week`, `Month`, `Year`, `All`) with touch-and-drag scrubbing, period stepping, benchmark overlays (OMXS30, S&P 500, NASDAQ 100, FX rates), and side-by-side stock comparison.
+- **Interactive Charts & Benchmarks**: High-resolution return-normalized (`%`) and total-value charts (`Day`, `Week`, `Month`, `Year`, `All`) with a one-tap `%` toggle in Overview, touch-and-drag scrubbing, period stepping, benchmark overlays (OMXS30, S&P 500, NASDAQ 100, FX rates), and side-by-side stock comparison.
 - **Event Markers & Fundamentals**: Tap-to-inspect markers for **Buys**, **Sells**, **Dividends**, and **Earnings** (EPS actual vs estimate & surprise %), plus valuation (`Trailing P/E`, `Forward P/E`, `PEG`, `P/S`) and financial history charts.
 - **Customizable Holdings**: Switch between List and Grid layouts, filter by sector/industry/country, search live market quotes, and long-press **Sort** to drag-and-drop reorder or hide the **Active positions**, **Closed positions**, and **Allocation** sections.
 - **Continuous Automatic Backups**: Pick a folder once via Android Storage Access Framework (SAF); changes and app exits automatically update a verified lossless portfolio archive (`stocktracker_backup.stbackup.zip` with SHA-256 integrity, custom logos, and preferences) plus a Yahoo Finance CSV mirror inside `StockTracker Backup/`. Includes one-tap restore, manual export/restore, automatic pre-restore recovery snapshot, and Yahoo CSV import/export.
-- **Home Screen Widget, Privacy & Localization**: Live home screen widget, Material You dynamic colors, Light / Dark / Extra Dark (AMOLED) themes, quick accent picker, incognito privacy mode, PIN / biometric app lock, read-only local network Desktop Bridge, and full English / Swedish (`Svenska`) support.
+- **Home Screen Widget, Adaptive Icon, Privacy & Localization**: Live home screen widget with synced background fund NAV updates, Android Adaptive Icon, Material You dynamic colors, Light / Dark / Extra Dark (AMOLED) themes, quick accent picker, incognito privacy mode, PIN / biometric app lock, read-only local network Desktop Bridge, and full English / Swedish (`Svenska`) support.
+
+## Architecture
+
+Source code is organized into clean layers under `app/src/main/java/com/roinur/stocktracker/`:
+
+- `app/` — `StockTrackerApp`, `MainActivity` (`FragmentActivity`), `StockTrackerRoot`, `StockTrackerViewModel`
+- `core/` — `ui/` (design system, formatters, interactive charts, shared controls), `i18n/`, `media/`, `preferences/`, `security/`
+- `data/` — `local/`, `market/`, `valuation/`, `backup/`, `hub/` (`TrackerHubStatsProvider`), `demo/`
+- `feature/` — `overview/`, `detail/`, `settings/`, `desktopbridge/`
+- `com/example/saucetracker/widget/` — Home screen widget, notification, and WorkManager refresh/FX workers (kept under their original class names for seamless in-place upgrades)
 
 ## Install
 
